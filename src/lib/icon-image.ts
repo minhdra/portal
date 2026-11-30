@@ -129,11 +129,27 @@ async function decode(file: Blob, ico: boolean): Promise<Decoded> {
   }
 }
 
+/**
+ * SVG (chỉ từ link dán): vẽ qua <img> data: URL (không chạy script, không tải tài nguyên ngoài), lấy mẫu ra PNG như ảnh thường.
+ * Kích thước khai báo quá lớn/không có kích thước thì từ chối.
+ */
+async function prepareSvg(file: Blob): Promise<PreparedIcon> {
+  if (file.size > 1024 * 1024) throw new IconError("Ảnh SVG quá lớn.");
+  let bmp: Decoded;
+  try {
+    bmp = await decodeViaImg(file, "image/svg+xml");
+  } catch {
+    throw new IconError("Không đọc được ảnh SVG này (thiếu width/height hoặc viewBox?). Hãy thử ảnh khác.");
+  }
+  return rasterize(bmp);
+}
+
 /** Lấy phần giữa hình vuông cạnh min(w,h) của ảnh, vẽ vào canvas size×size (trong suốt), xuất PNG. */
 export async function prepareIcon(file: Blob): Promise<PreparedIcon> {
   if (file.size > MAX_SOURCE_BYTES) throw new IconError("Ảnh quá lớn (tối đa 12 MB trước khi thu nhỏ).");
   const first = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
   const ico = isIcoHeader(first);
+  if (file.type === "image/svg+xml") return prepareSvg(file);
   // Loại ảnh theo MIME của tệp, hoặc theo magic bytes với ICO (nhiều hệ điều hành đặt MIME lạ/rỗng cho .ico).
   if (!OK_TYPES.has(file.type) && !ico) throw new IconError("Chỉ nhận ảnh PNG, JPEG, WebP, GIF hoặc ICO.");
   // Kích thước đọc từ header trước khi giải mã; ICO đọc cả tệp (<= 12 MB) để thấy header của ảnh nhúng. Không đọc được/quá lớn thì từ chối.
@@ -147,6 +163,10 @@ export async function prepareIcon(file: Blob): Promise<PreparedIcon> {
   } catch {
     throw new IconError("Không đọc được ảnh này. Hãy thử ảnh khác.");
   }
+  return rasterize(bmp);
+}
+
+async function rasterize(bmp: Decoded): Promise<PreparedIcon> {
   try {
     const side = Math.min(bmp.width, bmp.height);
     const sx = (bmp.width - side) / 2;

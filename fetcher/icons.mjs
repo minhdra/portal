@@ -13,10 +13,18 @@ export function sniffImage(b) {
     const count = b[4] | (b[5] << 8);
     if (count >= 1 && count <= 256 && b.length >= 6 + count * 16) return "image/x-icon";
   }
+  if (looksLikeSvg(b)) return "image/svg+xml";
   return null;
 }
 
-const MAX_TAG_LEN = 2048;
+/** SVG dạng văn bản: (BOM) (khai báo xml) (chú thích) (doctype) rồi <svg. Trình duyệt chỉ vẽ nó trong <img> (không script, không tải tài nguyên ngoài). */
+export function looksLikeSvg(b) {
+  if (b.length < 8 || b.length > 1024 * 1024) return false;
+  const head = b.subarray(0, 2048).toString("utf8").replace(/^\uFEFF/, "");
+  return /^\s*(?:<\?xml[^>]{0,500}>\s*)?(?:<!--[\s\S]{0,2000}?-->\s*)*(?:<!DOCTYPE[^>]{0,1000}>\s*)?<svg[\s>]/i.test(head);
+}
+
+const MAX_TAG_LEN = 65536; // thẻ <link> chứa data: URI có thể dài
 /**
  * Duyệt các thẻ `<name ...>` bằng quét TUYẾN TÍNH (không regex lồng `[^>]*` trên HTML do bên ngoài kiểm soát: ReDoS bậc hai).
  * Thẻ dài hơn MAX_TAG_LEN hoặc không có `>` thì bỏ; mỗi vị trí chỉ được quét một lần.
@@ -44,6 +52,45 @@ function sizeScore(sizes, rel, href) {
   if (sizes) for (const m of sizes.slice(0, 64).toLowerCase().matchAll(/(\d{1,5})x(\d{1,5})/g)) best = Math.max(best, Math.min(Number(m[1]), Number(m[2])));
   if (!best) best = rel.includes("apple-touch-icon") ? 180 : /\.ico(\?|$)/i.test(href) ? 32 : 48;
   return -Math.abs(Math.log2(best / 128));
+}
+
+const MAX_DATA_ICON = 200_000;
+/** Giải mã `data:image/...` thành Buffer; null nếu không phải/quá lớn/hỏng. Regex neo đầu, tuyến tính. */
+export function decodeDataImage(href) {
+  if (href.length > MAX_DATA_ICON * 4) return null;
+  const m = /^data:image\/(?:svg\+xml|png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9=_.-]+)*?(;base64)?,([\s\S]*)$/i.exec(href);
+  if (!m) return null;
+  try {
+    const buf = m[1] ? Buffer.from(m[2], "base64") : Buffer.from(decodeURIComponent(m[2]), "utf8");
+    return buf.length > 0 && buf.length <= MAX_DATA_ICON ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Icon nhúng `data:` và URL .svg trong <link rel=icon> (bị extractIconCandidates bỏ qua); dùng sau khi ảnh thường thất bại.
+ * @param {string} html @param {string} pageUrl @returns {{ data?: Buffer, url?: string }[]}
+ */
+export function extractFallbackIcons(html, pageUrl) {
+  const out = [];
+  for (const tag of tagsOf(html, "link")) {
+    const rel = (attr(tag, "rel") ?? "").toLowerCase().split(/\s+/);
+    if (!rel.includes("icon") && !rel.includes("apple-touch-icon")) continue;
+    const href = attr(tag, "href")?.trim().replace(/&amp;/gi, "&");
+    if (!href) continue;
+    if (/^data:/i.test(href)) {
+      const data = decodeDataImage(href);
+      if (data) out.push({ data });
+    } else if (/\.svg(\?|#|$)/i.test(href) || (attr(tag, "type") ?? "").toLowerCase().includes("svg")) {
+      try {
+        const u = new URL(href, pageUrl);
+        if (u.protocol === "http:" || u.protocol === "https:") { u.hash = ""; out.push({ url: u.href }); }
+      } catch { /* bỏ */ }
+    }
+    if (out.length >= 3) break;
+  }
+  return out;
 }
 
 /**
@@ -117,6 +164,7 @@ export async function resolveIcon(url, kind, opts) {
   const list = extractIconCandidates(html, first.finalUrl).slice(0, MAX_CANDIDATES);
   const fav = new URL("/favicon.ico", first.finalUrl).href;
   if (!list.includes(fav)) list.push(fav);
+  const fallback = extractFallbackIcons(html, first.finalUrl);
   for (const cand of list) {
     try {
       const r = await safeGet(cand, { ...opts, accept: "image" });
@@ -126,6 +174,21 @@ export async function resolveIcon(url, kind, opts) {
       if (e instanceof FetchError && e.code === "timeout") throw e;
       if (opts.signal?.aborted) throw new FetchError("timeout");
       // ứng viên hỏng/bị chặn: thử ứng viên kế
+    }
+  }
+  for (const f of fallback) {
+    if (f.data) {
+      const mime = sniffImage(f.data);
+      if (mime) return { body: f.data, mime, sourceUrl: first.finalUrl };
+      continue;
+    }
+    try {
+      const r = await safeGet(f.url, { ...opts, accept: "image" });
+      const mime = sniffImage(r.body);
+      if (mime) return { body: r.body, mime, sourceUrl: r.finalUrl };
+    } catch (e) {
+      if (e instanceof FetchError && e.code === "timeout") throw e;
+      if (opts.signal?.aborted) throw new FetchError("timeout");
     }
   }
   throw new FetchError("no_icon");

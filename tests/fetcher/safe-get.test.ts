@@ -169,7 +169,7 @@ describe("resolveIcon", () => {
     expect(sniffImage(Buffer.from("GIF89a\x01\x00\x01\x00\x00\x00\x00;"))).toBe("image/gif");
     expect(sniffImage(Buffer.concat([Buffer.from("RIFF\x10\x00\x00\x00WEBPVP8 "), Buffer.alloc(8)]))).toBe("image/webp");
     expect(sniffImage(icoOf([{ w: 16, h: 16 }]))).toBe("image/x-icon");
-    for (const b of ["<svg xmlns='http://www.w3.org/2000/svg'/>", "<html></html>", "MZ\x90\x00", ""]) expect(sniffImage(Buffer.from(b)), b).toBeNull();
+    for (const b of ["<html><svg/></html>", "<html></html>", "MZ\x90\x00", ""]) expect(sniffImage(Buffer.from(b)), b).toBeNull();
     expect(sniffImage(Buffer.from([0, 0, 1, 0, 5, 0, 0, 0]))).toBeNull(); // ICO cụt (khai 5 mục, không có bảng)
     expect(sniffImage(Buffer.from([0, 0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))).toBeNull(); // .cur
   });
@@ -221,7 +221,10 @@ describe("resolveIcon", () => {
     expect(await codeOf(resolveIcon(u("pub.test"), "image", opts()))).toBe("not_image");
     handler = (_q, res) => { res.writeHead(200, { "Content-Type": "image/png" }); res.end("<html><script>alert(1)</script></html>"); };
     expect(await codeOf(resolveIcon(u("pub.test"), "auto", opts()))).toBe("not_image");
-    handler = (_q, res) => { res.writeHead(200, { "Content-Type": "image/svg+xml" }); res.end("<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>"); };
+    // SVG được chuyển tiếp (trình duyệt vẽ lại thành PNG trong <img>); không phải SVG thì vẫn từ chối
+    handler = (_q, res) => { res.writeHead(200, { "Content-Type": "image/svg+xml" }); res.end("<html><script>1</script></html>"); };
     expect(await codeOf(resolveIcon(u("pub.test"), "auto", opts()))).toBe("not_image");
+    handler = (_q, res) => { res.writeHead(200, { "Content-Type": "image/svg+xml" }); res.end("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'/>"); };
+    expect((await resolveIcon(u("pub.test"), "auto", opts())).mime).toBe("image/svg+xml");
   });
 });

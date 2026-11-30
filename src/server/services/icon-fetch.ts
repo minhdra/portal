@@ -26,7 +26,18 @@ export function isIco(b: Uint8Array): boolean {
 export async function detectFetchedMime(b: Uint8Array): Promise<string | null> {
   if (isIco(b)) return "image/x-icon";
   const ft = await fileTypeFromBuffer(b);
-  return ft && OK.has(ft.mime) ? ft.mime : null;
+  if (ft) return OK.has(ft.mime) ? ft.mime : null;
+  return isSvgText(b) ? "image/svg+xml" : null;
+}
+
+/**
+ * SVG chỉ được chuyển TIẾP cho trình duyệt của người dùng để vẽ lại thành PNG (trong <img>: không chạy script, không tải tài nguyên ngoài).
+ * Máy chủ không bao giờ lưu hay phục vụ SVG; PUT icon vẫn chỉ nhận PNG do client tạo.
+ */
+export function isSvgText(b: Uint8Array): boolean {
+  if (b.length < 8 || b.length > FETCH_MAX_BYTES) return false;
+  const head = new TextDecoder("utf-8").decode(b.subarray(0, 2048)).replace(/^\uFEFF/, "");
+  return /^\s*(?:<\?xml[^>]{0,500}>\s*)?(?:<!--[\s\S]{0,2000}?-->\s*)*(?:<!DOCTYPE[^>]{0,1000}>\s*)?<svg[\s>]/i.test(head);
 }
 
 const fetcherUrl = () => (process.env.FETCHER_URL?.trim() || "http://fetcher:3200").replace(/\/+$/, "");

@@ -91,8 +91,8 @@ describe("POST /api/icon-fetch: qua fetcher", () => {
     expect(r.headers.get("content-type")).toBe("image/x-icon");
     expect(Buffer.from(await r.arrayBuffer()).equals(ico)).toBe(true);
   });
-  it("fetcher trả thứ không phải ảnh (HTML/SVG/EXE) -> 422, không chuyển tiếp thân", async () => {
-    for (const body of ["<html><script>alert(1)</script></html>", "<svg xmlns='http://www.w3.org/2000/svg'/>", "MZ\x90\x00\x03"]) {
+  it("fetcher trả thứ không phải ảnh (HTML/EXE) -> 422, không chuyển tiếp thân", async () => {
+    for (const body of ["<html><script>alert(1)</script></html>", "<html><svg xmlns='http://www.w3.org/2000/svg'/></html>", "MZ\x90\x00\x03"]) {
       reply = fetcherReplies(200, "image/png", body);
       const r = await post({ url: "https://example.com/a" });
       expect(r.status).toBe(422);
