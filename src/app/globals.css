@@ -272,6 +272,6 @@ dialog.sidep .sph h2{font-size:16px}
 .i.fill{fill:currentColor}
 @media print{.note .pv{display:block!important}.note{min-height:0}}
 
-.card .top .dr{color:var(--muted);cursor:grab;display:inline-grid;place-items:center;width:24px;height:32px;margin-right:4px;margin-left:-6px;border-radius:6px;border:0;background:none;touch-action:none}
+.card .top .dr{position:relative;z-index:3;color:var(--muted);cursor:grab;display:inline-grid;place-items:center;width:24px;height:32px;margin-right:4px;margin-left:-6px;border-radius:6px;border:0;background:none;touch-action:none}
 .card .top .dr:hover{background:var(--surface);color:var(--fg)}
 .grid>div>.card{height:100%;box-sizing:border-box}
