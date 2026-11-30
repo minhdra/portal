@@ -90,7 +90,24 @@ const MAX_CANDIDATES = 4;
  * @returns {Promise<{ body: Buffer, mime: string, sourceUrl: string }>}
  */
 export async function resolveIcon(url, kind, opts) {
-  const first = await safeGet(url, { ...opts, accept: kind === "image" ? "image" : "any" });
+  let first;
+  try {
+    first = await safeGet(url, { ...opts, accept: kind === "image" ? "image" : "any" });
+  } catch (e) {
+    // Trang đích vòng lặp chuyển hướng / lỗi tạm (thường cần cookie hoặc đăng nhập): thử icon chuẩn ở gốc site.
+    if (!(e instanceof FetchError) || !["too_many_redirects", "bad_status", "not_image"].includes(e.code) || kind === "image") throw e;
+    const origin = new URL(url).origin;
+    for (const path of ["/favicon.ico", "/apple-touch-icon.png"]) {
+      try {
+        const r = await safeGet(origin + path, { ...opts, accept: "image" });
+        const mime = sniffImage(r.body);
+        if (mime) return { body: r.body, mime, sourceUrl: r.finalUrl };
+      } catch (e2) {
+        if (e2 instanceof FetchError && e2.code === "timeout") throw e2;
+      }
+    }
+    throw e;
+  }
   if (first.kind === "image") {
     const mime = sniffImage(first.body);
     if (!mime) throw new FetchError("not_image", "magic bytes");

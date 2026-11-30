@@ -39,14 +39,31 @@ export function ConfirmDialog(props: {
   );
 }
 
-/** Panel trượt bên phải (form thêm/sửa item). */
+/**
+ * Panel trượt bên phải (form thêm/sửa item).
+ * Bấm ra ngoài KHÔNG đóng (dễ mất dữ liệu đang nhập); Esc / nút đóng hỏi lại nếu đã gõ gì đó.
+ */
 export function SidePanel({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  const m = useModal(onClose);
+  const ref = useRef<HTMLDialogElement>(null);
+  const dirty = useRef(false);
+  const [opener] = useState(() => (typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null));
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (!d.open) d.showModal();
+    return () => { setTimeout(() => { if (opener?.isConnected && !document.querySelector("dialog[open]")) opener.focus(); }, 0); };
+  }, [opener]);
+  const tryClose = () => {
+    if (dirty.current && !window.confirm("Bỏ các thay đổi đang nhập?")) return;
+    onClose();
+  };
   return (
-    <dialog ref={m.ref} className="sidep" aria-labelledby="sp-t" onClose={m.onClose} onClick={m.onClick}>
+    <dialog ref={ref} className="sidep" aria-labelledby="sp-t"
+      onCancel={(e) => { e.preventDefault(); tryClose(); }}
+      onInput={() => { dirty.current = true; }} onChange={() => { dirty.current = true; }}>
       <div className="sph">
         <h2 id="sp-t">{title}</h2>
-        <button type="button" className="ibtn" aria-label="Đóng panel" onClick={onClose}><Icon name="close" /></button>
+        <button type="button" className="ibtn" aria-label="Đóng panel" onClick={tryClose}><Icon name="close" /></button>
       </div>
       <div style={{ padding: 14 }}>{children}</div>
     </dialog>

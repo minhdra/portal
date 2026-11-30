@@ -80,15 +80,15 @@ describe("safeGet: SSRF", () => {
     handler = (_q, res) => { res.writeHead(302, { Location: "http://pub.test:22/" }); res.end(); };
     expect(await codeOf(safeGet(u("pub.test"), opts()))).toBe("invalid_url");
   });
-  it("chuyển hướng tương đối được theo; tối đa 3 lần (lần thứ 4 bị từ chối)", async () => {
+  it("chuyển hướng tương đối được theo; tối đa 10 lần (lần thứ 11 bị từ chối)", async () => {
     let n = 0;
     handler = (req, res) => {
-      if (req.url!.startsWith("/r")) { n++; const i = Number(req.url!.slice(2)); res.writeHead(301, { Location: i >= 3 ? "/final" : `/r${i + 1}` }); return res.end(); }
+      if (req.url!.startsWith("/r")) { n++; const i = Number(req.url!.slice(2)); res.writeHead(301, { Location: i >= 10 ? "/final" : `/r${i + 1}` }); return res.end(); }
       png(res);
     };
-    expect((await safeGet(u("pub.test", "/r1"), opts())).kind).toBe("image"); // r1->r2->r3->final = 3 lần chuyển
+    expect((await safeGet(u("pub.test", "/r1"), opts())).kind).toBe("image"); // r1..r10->final = 10 lần chuyển
     n = 0;
-    expect(await codeOf(safeGet(u("pub.test", "/r0"), opts()))).toBe("too_many_redirects"); // 4 lần
+    expect(await codeOf(safeGet(u("pub.test", "/r0"), opts()))).toBe("too_many_redirects"); // 11 lần
     handler = (_q, res) => { res.writeHead(302, { Location: "/loop" }); res.end(); };
     expect(await codeOf(safeGet(u("pub.test", "/loop"), opts()))).toBe("too_many_redirects");
   });

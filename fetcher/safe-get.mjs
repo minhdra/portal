@@ -10,7 +10,7 @@ import { DEFAULT_PORTS, parseTarget } from "./url.mjs";
 
 export const MAX_IMAGE_BYTES = 1024 * 1024;
 export const MAX_HTML_BYTES = 256 * 1024;
-export const MAX_REDIRECTS = 3;
+export const MAX_REDIRECTS = 10; // mỗi bước đều kiểm tra lại SSRF; trình duyệt cho tới 20
 const USER_AGENT = "portal-icon-fetcher/1.0";
 const CONNECT_RETRY = new Set(["ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "EADDRNOTAVAIL", "ECONNRESET"]);
 
