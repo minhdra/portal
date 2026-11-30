@@ -46,6 +46,7 @@ export function IconPicker({ preset, onPreset, presets, defaultLabel, fallbackNa
       setLive("Đã lấy icon từ link. Bấm Lưu để áp dụng.");
     } catch (e) {
       setLive("");
+      if (!(e instanceof IconError || e instanceof ApiError)) console.error("[icon] lấy icon thất bại:", e);
       setErr(e instanceof IconError || e instanceof ApiError ? e.message : "Không lấy được icon từ link này.");
     } finally { setBusy(false); }
   }

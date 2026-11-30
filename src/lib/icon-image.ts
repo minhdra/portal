@@ -183,9 +183,12 @@ export async function prepareIcon(file: Blob): Promise<PreparedIcon> {
 
 async function rasterize(bmp: Decoded): Promise<PreparedIcon> {
   try {
-    const side = Math.min(bmp.width, bmp.height);
-    const sx = (bmp.width - side) / 2;
-    const sy = (bmp.height - side) / 2;
+    // Ảnh gần vuông: cắt giữa cho đầy. Ảnh quá dẹt/quá cao (logo chữ ngang...): giữ nguyên cả ảnh, chừa viền trong suốt.
+    const ratio = Math.max(bmp.width, bmp.height) / Math.min(bmp.width, bmp.height);
+    const contain = ratio > 1.6;
+    const side = contain ? Math.max(bmp.width, bmp.height) : Math.min(bmp.width, bmp.height);
+    const sx = contain ? 0 : (bmp.width - side) / 2;
+    const sy = contain ? 0 : (bmp.height - side) / 2;
     for (const size of SIZES) {
       const c = document.createElement("canvas");
       c.width = size;
@@ -194,7 +197,13 @@ async function rasterize(bmp: Decoded): Promise<PreparedIcon> {
       if (!ctx) throw new IconError("Trình duyệt không hỗ trợ thu nhỏ ảnh.");
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(bmp.source, sx, sy, side, side, 0, 0, size, size);
+      if (contain) {
+        const k = size / side;
+        const dw = bmp.width * k, dh = bmp.height * k;
+        ctx.drawImage(bmp.source, 0, 0, bmp.width, bmp.height, (size - dw) / 2, (size - dh) / 2, dw, dh);
+      } else {
+        ctx.drawImage(bmp.source, sx, sy, side, side, 0, 0, size, size);
+      }
       const blob = await toBlob(c);
       if (blob && blob.size <= ICON_MAX_BYTES) return { blob, dataUrl: c.toDataURL("image/png") };
     }
