@@ -25,7 +25,8 @@ export function isIco(b: Uint8Array): boolean {
 export async function detectFetchedMime(b: Uint8Array): Promise<string | null> {
   if (isIco(b)) return "image/x-icon";
   const ft = await fileTypeFromBuffer(b);
-  if (ft) return ft.mime.startsWith("image/") ? ft.mime : null;
+  if (ft?.mime.startsWith("image/")) return ft.mime;
+  // file-type nhận XML (kể cả SVG có <?xml ...?>) là application/xml: không loại ở đây, để isSvgText quyết định.
   return isSvgText(b) ? "image/svg+xml" : null;
 }
 

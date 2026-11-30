@@ -82,6 +82,15 @@ describe("POST /api/icon-fetch: qua fetcher", () => {
     expect(received[0]!.token).toBe(TOKEN);
     expect(received[0]!.body).toEqual({ url: "https://example.com/logo.png", kind: "auto" });
   });
+  it("SVG (có/không khai báo <?xml, BOM) được chuyển tiếp là image/svg+xml", async () => {
+    const svg = "<svg xmlns='http://www.w3.org/2000/svg' width='252' height='75' viewBox='0 0 252 75'><rect width='8' height='8'/></svg>";
+    for (const body of [svg, `<?xml version="1.0" encoding="UTF-8"?>\n${svg}`, `\uFEFF<?xml version="1.0"?>\n<!-- c -->\n${svg}`]) {
+      reply = fetcherReplies(200, "image/svg+xml", body);
+      const r = await post({ url: "https://example.com/logo.svg" });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-type")).toBe("image/svg+xml");
+    }
+  });
   it("Content-Type do fetcher khai KHÔNG được tin: PNG khai image/svg+xml vẫn ra image/png; ICO ra image/x-icon", async () => {
     reply = fetcherReplies(200, "image/svg+xml", PNG);
     expect((await post({ url: "https://example.com/a" })).headers.get("content-type")).toBe("image/png");
