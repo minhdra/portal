@@ -22,3 +22,6 @@
 - Tối đa 64 KB, 4 loại ảnh. GIF động nếu có sẽ bị client chuyển thành khung đầu (PNG); gọi API trực tiếp thì GIF động được giữ nguyên.
 - Form "Thêm topic" nhanh chưa có ô ảnh; đặt ảnh qua nút Sửa của topic. Chưa dọn ảnh ở bản sao lưu cũ (migration chỉ thêm cột).
 - Rollback: migration chỉ thêm cột, bản code cũ vẫn chạy với DB mới (bỏ qua cột lạ).
+
+## Cập nhật 30/11/2026 (ADR 0005)
+Trình duyệt nhận thêm `.ico` và lấy ảnh từ link, nhưng vẫn gửi PNG 128x128 nên server/CHECK DB không đổi.

@@ -1,0 +1,99 @@
+// Nhận diện ảnh (magic bytes) và gom URL icon ứng viên từ HTML. KHÔNG trả HTML thô về portal.
+import { FetchError } from "./errors.mjs";
+import { safeGet } from "./safe-get.mjs";
+
+/** Mime theo magic bytes; null nếu không phải png/jpeg/gif/webp/ico. */
+export function sniffImage(b) {
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png";
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.length >= 6 && b.subarray(0, 4).toString("latin1") === "GIF8" && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61) return "image/gif";
+  if (b.length >= 12 && b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  // ICO: reserved 0, type 1, count >= 1, đủ chỗ cho bảng ICONDIRENTRY (16 byte/mục)
+  if (b.length >= 22 && b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) {
+    const count = b[4] | (b[5] << 8);
+    if (count >= 1 && count <= 256 && b.length >= 6 + count * 16) return "image/x-icon";
+  }
+  return null;
+}
+
+const attr = (tag, name) => {
+  const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(tag);
+  return m ? (m[1] ?? m[2] ?? m[3] ?? "") : null;
+};
+
+function sizeScore(sizes, rel, href) {
+  // Thích cỡ gần 128 (lớn vừa phải): điểm = -|log2(cỡ/128)|. Không khai cỡ: apple-touch-icon thường 180, ico/icon ~32.
+  let best = 0;
+  if (sizes) for (const m of sizes.toLowerCase().matchAll(/(\d+)x(\d+)/g)) best = Math.max(best, Math.min(Number(m[1]), Number(m[2])));
+  if (!best) best = rel.includes("apple-touch-icon") ? 180 : /\.ico(\?|$)/i.test(href) ? 32 : 48;
+  return -Math.abs(Math.log2(best / 128));
+}
+
+/**
+ * Các URL ảnh icon ứng viên (đã chuẩn hoá, sắp theo ưu tiên). Bỏ SVG, data:, URL không phải http(s).
+ * @param {string} html @param {string} pageUrl
+ */
+export function extractIconCandidates(html, pageUrl) {
+  let base = pageUrl;
+  const baseTag = /<base\s[^>]*>/i.exec(html);
+  if (baseTag) {
+    const h = attr(baseTag[0], "href");
+    if (h) try { base = new URL(h, pageUrl).href; } catch { /* bỏ qua */ }
+  }
+  const out = [];
+  const seen = new Set();
+  for (const m of html.matchAll(/<link\s[^>]*>/gi)) {
+    const tag = m[0];
+    const rel = (attr(tag, "rel") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (!rel.includes("icon") && !rel.includes("apple-touch-icon") && !rel.includes("apple-touch-icon-precomposed")) continue;
+    const href = attr(tag, "href")?.trim();
+    if (!href) continue;
+    const type = (attr(tag, "type") ?? "").toLowerCase();
+    if (type.includes("svg") || /\.svg(\?|#|$)/i.test(href)) continue;
+    let abs;
+    try {
+      const u = new URL(href.replace(/&amp;/gi, "&"), base);
+      if (u.protocol !== "http:" && u.protocol !== "https:") continue;
+      u.hash = "";
+      abs = u.href;
+    } catch {
+      continue;
+    }
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    out.push({ url: abs, score: sizeScore(attr(tag, "sizes"), rel.join(" "), abs), order: out.length });
+  }
+  return out.sort((a, b) => b.score - a.score || a.order - b.order).map((c) => c.url);
+}
+
+const MAX_CANDIDATES = 4;
+
+/**
+ * Lấy icon từ `url`: ảnh trực tiếp, hoặc trang HTML -> <link rel=icon...> -> /favicon.ico.
+ * @param {string} url @param {"auto" | "image"} kind @param {import("./safe-get.mjs").GetOptions} opts
+ * @returns {Promise<{ body: Buffer, mime: string, sourceUrl: string }>}
+ */
+export async function resolveIcon(url, kind, opts) {
+  const first = await safeGet(url, { ...opts, accept: kind === "image" ? "image" : "any" });
+  if (first.kind === "image") {
+    const mime = sniffImage(first.body);
+    if (!mime) throw new FetchError("not_image", "magic bytes");
+    return { body: first.body, mime, sourceUrl: first.finalUrl };
+  }
+  const html = first.body.toString("utf8");
+  const list = extractIconCandidates(html, first.finalUrl).slice(0, MAX_CANDIDATES);
+  const fav = new URL("/favicon.ico", first.finalUrl).href;
+  if (!list.includes(fav)) list.push(fav);
+  for (const cand of list) {
+    try {
+      const r = await safeGet(cand, { ...opts, accept: "image" });
+      const mime = sniffImage(r.body);
+      if (mime) return { body: r.body, mime, sourceUrl: r.finalUrl };
+    } catch (e) {
+      if (e instanceof FetchError && e.code === "timeout") throw e;
+      if (opts.signal?.aborted) throw new FetchError("timeout");
+      // ứng viên hỏng/bị chặn: thử ứng viên kế
+    }
+  }
+  throw new FetchError("no_icon");
+}

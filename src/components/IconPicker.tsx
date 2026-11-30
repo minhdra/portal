@@ -1,7 +1,7 @@
 "use client";
 import { useId, useRef, useState } from "react";
-import { api } from "@/lib/api-client";
-import { ICON_ACCEPT, IconError, prepareIcon, type IconImageState } from "@/lib/icon-image";
+import { ApiError, api } from "@/lib/api-client";
+import { ICON_INPUT_ACCEPT, IconError, prepareIcon, type IconImageState } from "@/lib/icon-image";
 import { Icon } from "./icons/Icon";
 import { IconView } from "./IconView";
 
@@ -16,20 +16,43 @@ interface Props {
   fallbackName: string;
   image: IconImageState;
   onImage: (s: IconImageState) => void;
+  /** Địa chỉ của mục đang sửa (nếu có): hiện nút "Lấy từ địa chỉ của mục này" khi là http/https. */
+  itemUrl?: string;
 }
 
+/** Tệp ảnh nhận được: MIME image/*, hoặc đuôi .ico khi hệ điều hành không đặt MIME. */
+const isImageFile = (f: File) => f.type.startsWith("image/") || (f.type === "" && /\.ico$/i.test(f.name));
+/** Dán "example.com" vẫn dùng được: thiếu scheme thì thêm https://. */
+const withScheme = (v: string) => (/^[a-z][a-z0-9+.-]*:/i.test(v) ? v : `https://${v}`);
+const isWebUrl = (v: string) => /^https?:\/\/\S+$/i.test(v.trim());
+
 /** Mục "Biểu tượng": icon vẽ sẵn HOẶC tải ảnh riêng (chọn tệp, kéo thả, dán). Ảnh được thu nhỏ 128x128 PNG ngay ở trình duyệt. */
-export function IconPicker({ preset, onPreset, presets, defaultLabel, fallbackName, image, onImage }: Props) {
+export function IconPicker({ preset, onPreset, presets, defaultLabel, fallbackName, image, onImage, itemUrl }: Props) {
   const uid = useId();
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [live, setLive] = useState("");
+  const [link, setLink] = useState("");
+
+  async function fromUrl(raw: string) {
+    const v = raw.trim();
+    if (!v) { setErr("Hãy dán link ảnh hoặc địa chỉ website."); return; }
+    setErr(""); setBusy(true); setLive("Đang lấy icon…");
+    try {
+      const p = await prepareIcon(await api.fetchIconFromUrl(withScheme(v)));
+      onImage({ url: p.dataUrl, blob: p.blob, dirty: true });
+      setLive("Đã lấy icon từ link. Bấm Lưu để áp dụng.");
+    } catch (e) {
+      setLive("");
+      setErr(e instanceof IconError || e instanceof ApiError ? e.message : "Không lấy được icon từ link này.");
+    } finally { setBusy(false); }
+  }
 
   async function take(files: FileList | File[] | null | undefined) {
-    const f = files && Array.from(files).find((x) => x.type.startsWith("image/"));
-    if (!f) { setErr("Hãy chọn một tệp ảnh (PNG, JPEG, WebP hoặc GIF)."); return; }
+    const f = files && Array.from(files).find(isImageFile);
+    if (!f) { setErr("Hãy chọn một tệp ảnh (PNG, JPEG, WebP, GIF hoặc ICO)."); return; }
     setErr(""); setBusy(true);
     try {
       const p = await prepareIcon(f);
@@ -54,7 +77,7 @@ export function IconPicker({ preset, onPreset, presets, defaultLabel, fallbackNa
   return (
     <fieldset className="fld iconpick" aria-describedby={`${uid}-h`}
       onPaste={(e) => {
-        const f = Array.from(e.clipboardData?.files ?? []).find((x) => x.type.startsWith("image/"));
+        const f = Array.from(e.clipboardData?.files ?? []).find(isImageFile);
         if (f) { e.preventDefault(); void take([f]); }
       }}>
       <legend>Biểu tượng</legend>
@@ -73,8 +96,21 @@ export function IconPicker({ preset, onPreset, presets, defaultLabel, fallbackNa
         onDrop={(e) => { e.preventDefault(); setOver(false); void take(e.dataTransfer.files); }}>
         <Icon name="upload" /><span>{busy ? "Đang xử lý ảnh…" : "Tải ảnh lên: bấm để chọn, kéo thả vào đây, hoặc dán (Ctrl+V) khi đang chọn ô này"}</span>
       </button>
-      <input ref={input} type="file" accept={ICON_ACCEPT} hidden tabIndex={-1} onChange={(e) => { void take(e.target.files); e.target.value = ""; }} />
-      <span className="h" id={`${uid}-h`}>PNG, JPEG, WebP hoặc GIF. Ảnh được cắt giữa thành hình vuông và thu nhỏ còn 128×128 trước khi tải lên.</span>
+      <input ref={input} type="file" accept={ICON_INPUT_ACCEPT} hidden tabIndex={-1} onChange={(e) => { void take(e.target.files); e.target.value = ""; }} />
+      <span className="h" id={`${uid}-h`}>PNG, JPEG, WebP, GIF hoặc ICO. Ảnh được cắt giữa thành hình vuông và thu nhỏ còn 128×128 trước khi tải lên.</span>
+      <div className="fld ip-link">
+        <label htmlFor={`${uid}-link`}>Dán link ảnh hoặc website</label>
+        <div className="ip-linkrow">
+          <input id={`${uid}-link`} type="text" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://example.com hoặc https://example.com/logo.png"
+            value={link} disabled={busy} aria-describedby={`${uid}-lh`} onChange={(e) => setLink(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void fromUrl(link); } }} />
+          <button type="button" className="btn sm" disabled={busy || !link.trim()} onClick={() => void fromUrl(link)}>Lấy icon</button>
+        </div>
+        <span className="h" id={`${uid}-lh`}>Link ảnh trực tiếp, hoặc địa chỉ trang web (lấy favicon của trang). Địa chỉ nội bộ/LAN không lấy được, hãy tải tệp lên.</span>
+        {itemUrl && isWebUrl(itemUrl) && (
+          <div><button type="button" className="btn sm" disabled={busy} onClick={() => void fromUrl(itemUrl.trim())}>Lấy từ địa chỉ của mục này</button></div>
+        )}
+      </div>
       {image.url && <div><button type="button" className="btn sm" onClick={reset}><Icon name="close" size="s" /> Dùng icon mặc định</button></div>}
       {err && <span className="err" role="alert"><Icon name="alert" size="s" />{err}</span>}
       <div className="sr" role="status" aria-live="polite">{live}</div>

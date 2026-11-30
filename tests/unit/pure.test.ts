@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isSharedIp } from "@/server/lib/ip";
-import { readImageSize, MAX_SOURCE_PIXELS } from "@/lib/icon-image";
+import { readImageSize, isIcoHeader, MAX_SOURCE_PIXELS, ICON_ACCEPT } from "@/lib/icon-image";
 import { safeDecode } from "@/lib/safe-decode";
 import { sanitizeNext } from "@/lib/safe-next";
 import { Semaphore } from "@/server/lib/semaphore";
@@ -141,8 +141,10 @@ describe("next.config headers (F7)", () => {
     // Ảnh biểu tượng (ADR 0004): CSP do route đặt; cấu hình không được ghi đè.
     expect(keys("/api/:kind(items|topics)/:id/icon")).not.toContain("content-security-policy");
     const re = new RegExp("^" + generic.source.replace(/^\//, "/") + "$");
-    for (const p of ["/api/items/abc/icon", "/api/topics/abc/icon", "/api/files/x"]) expect(re.test(p), p).toBe(false);
-    for (const p of ["/", "/items/abc", "/topic/abc", "/api/items/abc", "/api/items/abc/files", "/api/items/abc/icon/x"]) expect(re.test(p), p).toBe(true);
+    // Lấy icon từ link (ADR 0005): cũng CSP do route đặt.
+    expect(keys("/api/icon-fetch")).not.toContain("content-security-policy");
+    for (const p of ["/api/items/abc/icon", "/api/topics/abc/icon", "/api/files/x", "/api/icon-fetch"]) expect(re.test(p), p).toBe(false);
+    for (const p of ["/", "/items/abc", "/topic/abc", "/api/items/abc", "/api/items/abc/files", "/api/items/abc/icon/x", "/api/icon-fetch/x"]) expect(re.test(p), p).toBe(true);
   });
 });
 
@@ -167,6 +169,78 @@ describe("readImageSize (chặn pixel bomb ở client)", () => {
     webp.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x58, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 0, 0, 0x3f, 0, 0]);
     expect(readImageSize(webp)).toEqual({ w: 128, h: 64 });
     expect(readImageSize(new Uint8Array([1, 2, 3, 4, 5]))).toBeNull();
+  });
+});
+
+describe("readImageSize: ICO", () => {
+  /** ICO với các mục {w,h} (0 = 256) và dữ liệu tuỳ chọn cho từng mục (đặt sau bảng mục). */
+  const ico = (entries: { w: number; h: number; data?: Uint8Array }[], o: { type?: number; count?: number } = {}) => {
+    const table = 6 + entries.length * 16;
+    const datas = entries.map((e) => e.data ?? new Uint8Array(8));
+    const total = table + datas.reduce((a, d) => a + d.length, 0);
+    const b = new Uint8Array(total);
+    const dv = new DataView(b.buffer);
+    dv.setUint16(2, o.type ?? 1, true);
+    dv.setUint16(4, o.count ?? entries.length, true);
+    let off = table;
+    entries.forEach((e, i) => {
+      const p = 6 + i * 16;
+      b[p] = e.w; b[p + 1] = e.h; dv.setUint16(p + 4, 1, true); dv.setUint16(p + 6, 32, true);
+      dv.setUint32(p + 8, datas[i]!.length, true); dv.setUint32(p + 12, off, true);
+      b.set(datas[i]!, off);
+      off += datas[i]!.length;
+    });
+    return b;
+  };
+  const pngHdr = (w: number, h: number) => {
+    const b = new Uint8Array(33);
+    b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+    new DataView(b.buffer).setUint32(16, w); new DataView(b.buffer).setUint32(20, h);
+    return b;
+  };
+  const dib = (w: number, h2: number) => {
+    const b = new Uint8Array(40);
+    const dv = new DataView(b.buffer);
+    dv.setUint32(0, 40, true); dv.setInt32(4, w, true); dv.setInt32(8, h2, true);
+    return b;
+  };
+
+  it("một mục: đọc w x h; 0 nghĩa là 256", () => {
+    expect(readImageSize(ico([{ w: 32, h: 32 }]))).toEqual({ w: 32, h: 32 });
+    expect(readImageSize(ico([{ w: 16, h: 24 }]))).toEqual({ w: 16, h: 24 });
+    expect(readImageSize(ico([{ w: 0, h: 0 }]))).toEqual({ w: 256, h: 256 });
+    expect(readImageSize(ico([{ w: 0, h: 64 }]))).toEqual({ w: 256, h: 64 });
+  });
+  it("nhiều mục: lấy mục LỚN nhất (theo diện tích), không phụ thuộc thứ tự", () => {
+    expect(readImageSize(ico([{ w: 16, h: 16 }, { w: 48, h: 48 }, { w: 32, h: 32 }]))).toEqual({ w: 48, h: 48 });
+    expect(readImageSize(ico([{ w: 0, h: 0 }, { w: 16, h: 16 }]))).toEqual({ w: 256, h: 256 });
+    expect(readImageSize(ico([{ w: 16, h: 16 }, { w: 0, h: 0 }, { w: 64, h: 64 }]))).toEqual({ w: 256, h: 256 });
+  });
+  it("ICO chứa PNG bên trong: đọc kích thước thật của PNG nhúng nếu lớn hơn khai báo (pixel bomb)", () => {
+    expect(readImageSize(ico([{ w: 32, h: 32, data: pngHdr(32, 32) }]))).toEqual({ w: 32, h: 32 });
+    const bomb = readImageSize(ico([{ w: 16, h: 16, data: pngHdr(30000, 30000) }]))!;
+    expect(bomb.w * bomb.h).toBeGreaterThan(MAX_SOURCE_PIXELS);
+    // DIB (BMP trong ICO): chiều cao gấp đôi
+    expect(readImageSize(ico([{ w: 16, h: 16, data: dib(16, 32) }]))).toEqual({ w: 16, h: 16 });
+    const dibBomb = readImageSize(ico([{ w: 16, h: 16, data: dib(30000, 60000) }]))!;
+    expect(dibBomb.w * dibBomb.h).toBeGreaterThan(MAX_SOURCE_PIXELS);
+  });
+  it("header cụt/rác -> null", () => {
+    const good = ico([{ w: 16, h: 16 }, { w: 32, h: 32 }]);
+    expect(readImageSize(good.slice(0, 5))).toBeNull(); // ngắn hơn ICONDIR
+    expect(readImageSize(good.slice(0, 6 + 16))).toBeNull(); // khai 2 mục nhưng bảng chỉ đủ 1
+    expect(readImageSize(ico([{ w: 16, h: 16 }], { count: 0 }))).toBeNull(); // 0 mục
+    expect(readImageSize(ico([{ w: 16, h: 16 }], { count: 500 }))).toBeNull(); // count vô lý, bảng không đủ chỗ
+    expect(readImageSize(ico([{ w: 16, h: 16 }], { type: 2 }))).toBeNull(); // .cur (con trỏ) không phải icon
+    expect(readImageSize(new Uint8Array([0, 0, 1, 0, 1, 0, 9, 9, 9, 9]))).toBeNull();
+    expect(readImageSize(new Uint8Array([0, 0, 1, 0]))).toBeNull();
+    expect(readImageSize(new Uint8Array([0, 0, 1, 0, 0xff, 0xff, ...new Array(40).fill(7)]))).toBeNull(); // count 65535
+    expect(readImageSize(new Uint8Array([0, 1, 1, 0, 1, 0, ...new Array(40).fill(0)]))).toBeNull(); // reserved != 0
+  });
+  it("isIcoHeader + ICON_ACCEPT có hai MIME của ICO", () => {
+    expect(isIcoHeader(ico([{ w: 16, h: 16 }]))).toBe(true);
+    expect(isIcoHeader(new Uint8Array(30))).toBe(false);
+    expect(ICON_ACCEPT.split(",")).toEqual(expect.arrayContaining(["image/x-icon", "image/vnd.microsoft.icon"]));
   });
 });
 

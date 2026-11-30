@@ -1,6 +1,6 @@
 # Triển khai portal bằng Docker
 
-Kiến trúc: `gateway` (nginx, chỉ `127.0.0.1:${GATEWAY_PORT:-18790}`) → `portal` (Next.js standalone, cổng 3100, không publish) ↔ `postgres` (16, không publish). `migrate` chạy một lần trước portal. `backup` sao lưu hằng ngày. Mạng `portal` là mạng nội bộ (không ra Internet), mạng `edge` chỉ của gateway, subnet ghim `10.213.77.0/24` (gateway `10.213.77.1`; nếu trùng dải khác trên máy thì đổi cùng lúc trong `docker-compose.yml` và `set_real_ip_from`/`allow` trong `nginx/portal.conf`). Mọi service có `init: true` và log json-file xoay vòng (10 MB x 3). Tên ảnh theo `${COMPOSE_PROJECT_NAME:-portal}-app|-migrate`.
+Kiến trúc: `gateway` (nginx, chỉ `127.0.0.1:${GATEWAY_PORT:-18790}`) → `portal` (Next.js standalone, cổng 3100, không publish) ↔ `postgres` (16, không publish). `migrate` chạy một lần trước portal. `backup` sao lưu hằng ngày. `fetcher` tải icon từ Internet thay portal (ADR 0005). Mạng `portal` là mạng nội bộ (không ra Internet), mạng `fetchlink` (nội bộ) chỉ gồm portal + fetcher, mạng `egress` (ra Internet) chỉ có fetcher, mạng `edge` chỉ của gateway, subnet ghim `10.213.77.0/24` (gateway `10.213.77.1`; nếu trùng dải khác trên máy thì đổi cùng lúc trong `docker-compose.yml` và `set_real_ip_from`/`allow` trong `nginx/portal.conf`). Mọi service có `init: true` và log json-file xoay vòng (10 MB x 3). Tên ảnh theo `${COMPOSE_PROJECT_NAME:-portal}-app|-migrate`.
 
 **Quy tắc an ninh:** gateway chỉ tin `CF-Connecting-IP` từ `10.213.77.1` (nơi kết nối từ host/cloudflared đi vào). TUYỆT ĐỐI không publish cổng gateway ra ngoài `127.0.0.1` (kể cả `0.0.0.0` hay IP LAN): khi đó mọi kết nối từ ngoài cũng trông như từ `10.213.77.1` và giả được IP khách/vượt `allow` của `/api/health`. Tiến trình bất kỳ chạy trên chính host vẫn giả được header (cùng ranh giới tin cậy với cloudflared).
 
@@ -21,10 +21,11 @@ Sửa `.env`:
 - `POSTGRES_PASSWORD`, `SESSION_SECRET`: dán giá trị vừa sinh.
 - `ADMIN_USER`, `ADMIN_INITIAL_PASSWORD`: tự đặt bằng tay (>= 8 ký tự, không để `CHANGE_ME`). Chỉ dùng khi seed lần đầu; admin bị bắt đổi mật khẩu ở lần đăng nhập đầu. Seed chạy lại không ghi đè mật khẩu đã đổi.
 - `DATABASE_URL` trong `.env` bị compose ghi đè bằng `postgresql://portal:${POSTGRES_PASSWORD}@postgres:5432/portal` (không cần giữ khớp tay).
+- `FETCHER_TOKEN`: token chia sẻ portal <-> fetcher, `openssl rand -hex 32`. BẮT BUỘC (thiếu thì compose từ chối chạy; fetcher từ chối khởi động nếu < 24 ký tự hoặc còn giá trị mẫu `CHANGE_ME`).
 - Tuỳ chọn: `GATEWAY_PORT` (mặc định 18790), `BACKUP_DIR` (mặc định `./backups`, thư mục phải ghi được bởi `BACKUP_UID:BACKUP_GID`, mặc định 1000:1000; nếu user host khác thì đặt `BACKUP_UID=$(id -u)` `BACKUP_GID=$(id -g)`), `BACKUP_KEEP` (14), `BACKUP_HOUR` (giờ UTC, mặc định 3).
 - `TRUST_PROXY=1`, `CLIENT_IP_HEADER=x-client-ip`, `NODE_ENV=production` đã đặt cứng trong compose: IP khách do gateway ghi đè vào `X-Client-IP`.
 
-Compose không dùng `env_file`: mỗi service chỉ nhận biến nó cần (portal: `DATABASE_URL`, `SESSION_SECRET`, `COOKIE_SECURE`, `UPLOAD_DIR`, `TRUST_PROXY`, `CLIENT_IP_HEADER`, `NODE_ENV`, `UV_THREADPOOL_SIZE`; migrate: `DATABASE_URL`, `ADMIN_USER`, `ADMIN_INITIAL_PASSWORD`). Portal không thấy `ADMIN_INITIAL_PASSWORD`/`BACKUP_*`; mật khẩu DB của portal chỉ nằm trong `DATABASE_URL`. Rủi ro còn lại: container `backup` có `PGPASSWORD` trong env (compose không cho secret từ biến môi trường vào service `read_only`), nhìn thấy qua `docker inspect` (người có quyền docker vốn đã tương đương root host).
+Compose không dùng `env_file`: mỗi service chỉ nhận biến nó cần (portal: `DATABASE_URL`, `SESSION_SECRET`, `COOKIE_SECURE`, `UPLOAD_DIR`, `TRUST_PROXY`, `CLIENT_IP_HEADER`, `NODE_ENV`, `UV_THREADPOOL_SIZE`, `FETCHER_URL`, `FETCHER_TOKEN`; fetcher: chỉ `FETCHER_TOKEN` và `PORT`, không có DB/secret nào khác; migrate: `DATABASE_URL`, `ADMIN_USER`, `ADMIN_INITIAL_PASSWORD`). Portal không thấy `ADMIN_INITIAL_PASSWORD`/`BACKUP_*`; mật khẩu DB của portal chỉ nằm trong `DATABASE_URL`. Rủi ro còn lại: container `backup` có `PGPASSWORD` trong env (compose không cho secret từ biến môi trường vào service `read_only`), nhìn thấy qua `docker inspect` (người có quyền docker vốn đã tương đương root host).
 
 Không commit `.env`. `SESSION_SECRET` phải >= 32 ký tự (dùng ký cookie thiết bị quen; production in cảnh báo khi thiếu). Compose đã đặt `UV_THREADPOOL_SIZE=8`.
 
@@ -37,6 +38,8 @@ docker compose build
 docker compose up -d     # postgres -> migrate (migrate deploy + seed) -> portal -> gateway
 docker compose ps        # postgres, portal, gateway: healthy; migrate: Exited (0)
 ```
+
+**Nâng cấp từ bản chưa có fetcher:** thêm `FETCHER_TOKEN=$(openssl rand -hex 32)` vào `.env` TRƯỚC khi `git pull` hay chạy `./scripts/cap-nhat.sh`. Thiếu biến này thì MỌI lệnh `docker compose` (kể cả `build`, `restore.sh`) báo lỗi nội suy ngay, chưa đụng container nào đang chạy.
 
 ## 3. Kiểm tra
 
@@ -98,6 +101,23 @@ Nếu đổi proxy phía trước (đổi IP router, hoặc dùng Cloudflare nam
 ## 7b. Ghim ảnh
 
 `docker-compose.yml` ghim `postgres:16.15-alpine@sha256:721873c3…` và `nginx:1.27.5-alpine@sha256:65645c7b…` (digest lấy bằng `docker image inspect --format '{{.RepoDigests}}'` của ảnh đã kiểm thử). Nâng cấp: `docker pull postgres:16-alpine` (hoặc tag mới), `docker image inspect postgres:16-alpine --format '{{index .RepoDigests 0}}'`, sửa cả tag lẫn digest trong compose và `restore.sh` tự theo (đọc ảnh từ `docker compose config --images`). Lưu ý tag `16.15-alpine` trên registry có thể trỏ digest khác khi Alpine rebuild; digest ghim là bản đã chạy thử.
+
+## 7c. Lấy icon từ link (fetcher, ADR 0005)
+
+`fetcher` là container DUY NHẤT có đường ra Internet (mạng `egress`); portal vẫn không ra được. Không publish cổng, không volume, `read_only`, `cap_drop ALL`. Tắt tính năng: `docker compose stop fetcher` (portal báo 502 "Dịch vụ lấy icon không khả dụng"; tải tệp lên vẫn dùng). Địa chỉ nội bộ/LAN bị chặn CÓ CHỦ Ý (xem ADR). Mỗi request có hạn chót 8 giây; gateway giữ `proxy_read_timeout 60s` nên không cần đường mới trong nginx.
+
+Kiểm tay sau khi dựng (slim không có curl nên dùng `node -e`; thay `$FETCHER_TOKEN` bằng giá trị trong `.env`):
+
+```bash
+# portal KHÔNG ra Internet (phải lỗi), fetcher ra được (phải in 200)
+docker compose exec portal node -e "fetch('https://example.com',{signal:AbortSignal.timeout(5000)}).then(r=>console.log(r.status)).catch(e=>console.log('KHÔNG RA ĐƯỢC (đúng):',e.cause?.code||e.name))"
+docker compose exec fetcher node -e "fetch('https://example.com').then(r=>console.log(r.status))"
+# fetcher không thấy postgres (ENOTFOUND) và bị chặn khi nhắm nội bộ (code=blocked_address)
+docker compose exec fetcher node -e "require('dns').lookup('postgres',e=>console.log(e&&e.code))"
+for u in http://portal/ http://postgres/ http://169.254.169.254/ http://127.0.0.1/ http://host.docker.internal/; do
+  docker compose exec fetcher node -e "fetch('http://127.0.0.1:3200/fetch',{method:'POST',headers:{'x-fetcher-token':process.env.FETCHER_TOKEN},body:JSON.stringify({url:'$u'})}).then(async r=>console.log('$u',r.status,await r.text()))"
+done
+```
 
 ## 8. Dọn dẹp / gỡ
 

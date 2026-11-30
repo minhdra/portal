@@ -9,6 +9,7 @@ export type ErrorCode =
   | "unsupported_media_type"
   | "payload_too_large"
   | "range_not_satisfiable"
+  | "bad_gateway"
   | "internal";
 
 const STATUS: Record<ErrorCode, number> = {
@@ -22,6 +23,7 @@ const STATUS: Record<ErrorCode, number> = {
   unsupported_media_type: 415,
   payload_too_large: 413,
   range_not_satisfiable: 416,
+  bad_gateway: 502,
   internal: 500,
 };
 

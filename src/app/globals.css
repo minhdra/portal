@@ -49,6 +49,9 @@ button{font:inherit}
 .ip-row{display:flex;gap:12px;align-items:end}
 .ip-prev{width:48px;height:48px;flex:none}
 .ip-sel{flex:1;min-width:0}
+.ip-linkrow{display:flex;gap:8px;align-items:center}
+.ip-linkrow input{flex:1;min-width:0}
+.ip-link>.h{font-weight:400}
 .drop:disabled{opacity:.6;cursor:progress}
 .drop:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .muted{color:var(--muted)}

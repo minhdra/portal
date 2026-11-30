@@ -48,3 +48,14 @@ EXPOSE 3100
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:3100/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 CMD ["node", "server.js"]
+
+# ---- fetcher: tải icon từ Internet thay portal (ADR 0005). Mã thuần Node, không npm, không DB; chỉ thư mục fetcher/
+FROM ${NODE_IMAGE} AS fetcher
+WORKDIR /app
+ENV NODE_ENV=production PORT=3200
+COPY --chown=node:node fetcher ./fetcher
+USER node
+EXPOSE 3200
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3200/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+CMD ["node", "fetcher/main.mjs"]

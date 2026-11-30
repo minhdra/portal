@@ -147,6 +147,9 @@ export const api = {
   setItemIcon: (id: string, png: Blob) => request<Item>(`/items/${id}/icon`, { method: "PUT", blob: png }),
   clearItemIcon: (id: string) => request<void>(`/items/${id}/icon`, { method: "DELETE" }),
   setTopicIcon: (id: string, png: Blob) => request<Topic>(`/topics/${id}/icon`, { method: "PUT", blob: png }),
+  /** Lấy icon từ link (ảnh trực tiếp hoặc trang web) qua fetcher; trả ảnh thô để prepareIcon thu nhỏ. Không lưu gì (ADR 0005). */
+  fetchIconFromUrl: async (url: string): Promise<Blob> =>
+    (await request<Response>("/icon-fetch", { method: "POST", body: { url }, raw: true })).blob(),
   clearTopicIcon: (id: string) => request<void>(`/topics/${id}/icon`, { method: "DELETE" }),
 
   // File (API.md chưa nêu route liệt kê tệp: giả định GET /items/:id/files → {files})

@@ -1,6 +1,8 @@
 /** Chuẩn bị ảnh biểu tượng ở trình duyệt: thu nhỏ về PNG vuông, nền trong suốt, cắt giữa (ADR 0004). */
 
-export const ICON_ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
+export const ICON_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,image/x-icon,image/vnd.microsoft.icon";
+/** Cho ô chọn tệp: thêm đuôi .ico vì một số hệ điều hành không gán loại MIME cho .ico. */
+export const ICON_INPUT_ACCEPT = `${ICON_ACCEPT},.ico`;
 const OK_TYPES = new Set(ICON_ACCEPT.split(","));
 /** Trần dung lượng ảnh gốc đem giải mã (chặn ảnh khổng lồ làm treo tab). */
 const MAX_SOURCE_BYTES = 12 * 1024 * 1024;
@@ -20,11 +22,52 @@ export class IconError extends Error {}
 /** Trần số điểm ảnh của ảnh gốc: chặn "pixel bomb" (PNG/GIF 20000x20000 chỉ vài trăm KB nhưng giải mã tốn ~1,6 GB). */
 export const MAX_SOURCE_PIXELS = 40_000_000;
 
-/** Đọc rộng x cao từ header (PNG, GIF, JPEG, WebP) mà KHÔNG giải mã; null nếu không nhận ra. */
+/** Số mục tối đa của ICONDIR (count 16 bit nhưng thực tế <= 256; trên mức này coi là rác). */
+const ICO_MAX_ENTRIES = 256;
+
+/** ICONDIR hợp lệ: reserved 0, type 1 (icon; 2 = cursor bị loại), 1..256 mục, đủ chỗ cho bảng ICONDIRENTRY (16 byte/mục). */
+export function isIcoHeader(b: Uint8Array): boolean {
+  if (b.length < 22 || b[0] !== 0 || b[1] !== 0 || b[2] !== 1 || b[3] !== 0) return false;
+  const count = b[4] | (b[5] << 8);
+  return count >= 1 && count <= ICO_MAX_ENTRIES && b.length >= 6 + count * 16;
+}
+
+/**
+ * Kích thước lớn nhất của ICO. Mỗi mục khai w/h (0 nghĩa là 256) nhưng dữ liệu bên trong (PNG nhúng hoặc DIB) có header
+ * riêng có thể khai lớn hơn nhiều (pixel bomb): nếu dữ liệu nằm trong `b` thì đọc luôn kích thước thật và lấy cái LỚN hơn.
+ */
+function readIcoSize(b: Uint8Array): { w: number; h: number } | null {
+  if (!isIcoHeader(b)) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const count = b[4] | (b[5] << 8);
+  let best: { w: number; h: number } | null = null;
+  for (let i = 0; i < count; i++) {
+    const o = 6 + i * 16;
+    let w = b[o] || 256;
+    let h = b[o + 1] || 256;
+    const size = dv.getUint32(o + 8, true);
+    const off = dv.getUint32(o + 12, true);
+    if (size >= 24 && off <= b.length - 24 && off + 24 <= b.length) {
+      if (b[off] === 0x89 && b[off + 1] === 0x50 && b[off + 2] === 0x4e && b[off + 3] === 0x47) {
+        w = Math.max(w, dv.getUint32(off + 16, false));
+        h = Math.max(h, dv.getUint32(off + 20, false));
+      } else if (dv.getUint32(off, true) >= 40) {
+        // BITMAPINFOHEADER: width, height (gấp đôi vì gồm cả mặt nạ AND)
+        w = Math.max(w, Math.abs(dv.getInt32(off + 4, true)));
+        h = Math.max(h, Math.abs(dv.getInt32(off + 8, true)) / 2);
+      }
+    }
+    if (!best || w * h > best.w * best.h) best = { w, h };
+  }
+  return best;
+}
+
+/** Đọc rộng x cao từ header (PNG, GIF, JPEG, WebP, ICO) mà KHÔNG giải mã; null nếu không nhận ra. */
 export function readImageSize(b: Uint8Array): { w: number; h: number } | null {
   const u16 = (o: number) => b[o] | (b[o + 1] << 8); // little-endian
   const be16 = (o: number) => (b[o] << 8) | b[o + 1];
   const be32 = (o: number) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+  if (b.length >= 6 && b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) return readIcoSize(b);
   if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { w: be32(16), h: be32(20) };
   if (b.length >= 10 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return { w: u16(6), h: u16(8) };
   if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
@@ -52,18 +95,53 @@ function toBlob(c: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((res) => c.toBlob(res, "image/png"));
 }
 
+interface Decoded {
+  width: number;
+  height: number;
+  source: CanvasImageSource;
+  close: () => void;
+}
+
+/** Dự phòng khi createImageBitmap không giải mã được (vd. một số ICO): <img> qua data: URL (CSP img-src có data:, không có blob:). */
+async function decodeViaImg(file: Blob, mime: string): Promise<Decoded> {
+  const dataUrl = await new Promise<string>((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result));
+    r.onerror = () => rej(new Error("đọc tệp"));
+    r.readAsDataURL(new Blob([file], { type: mime }));
+  });
+  const img = new Image();
+  img.decoding = "async";
+  img.src = dataUrl;
+  await img.decode();
+  if (!img.naturalWidth || !img.naturalHeight) throw new Error("ảnh rỗng");
+  return { width: img.naturalWidth, height: img.naturalHeight, source: img, close: () => undefined };
+}
+
+async function decode(file: Blob, ico: boolean): Promise<Decoded> {
+  try {
+    const bmp = await createImageBitmap(file);
+    return { width: bmp.width, height: bmp.height, source: bmp, close: () => bmp.close() };
+  } catch {
+    return decodeViaImg(file, ico ? "image/x-icon" : file.type);
+  }
+}
+
 /** Lấy phần giữa hình vuông cạnh min(w,h) của ảnh, vẽ vào canvas size×size (trong suốt), xuất PNG. */
 export async function prepareIcon(file: Blob): Promise<PreparedIcon> {
-  if (!OK_TYPES.has(file.type)) throw new IconError("Chỉ nhận ảnh PNG, JPEG, WebP hoặc GIF.");
   if (file.size > MAX_SOURCE_BYTES) throw new IconError("Ảnh quá lớn (tối đa 12 MB trước khi thu nhỏ).");
-  // Kích thước đọc từ header trước khi giải mã; không đọc được hoặc quá lớn thì từ chối.
-  const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+  const first = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+  const ico = isIcoHeader(first);
+  // Loại ảnh theo MIME của tệp, hoặc theo magic bytes với ICO (nhiều hệ điều hành đặt MIME lạ/rỗng cho .ico).
+  if (!OK_TYPES.has(file.type) && !ico) throw new IconError("Chỉ nhận ảnh PNG, JPEG, WebP, GIF hoặc ICO.");
+  // Kích thước đọc từ header trước khi giải mã; ICO đọc cả tệp (<= 12 MB) để thấy header của ảnh nhúng. Không đọc được/quá lớn thì từ chối.
+  const head = ico && file.size > first.length ? new Uint8Array(await file.arrayBuffer()) : first;
   const dim = readImageSize(head);
   if (!dim || dim.w < 1 || dim.h < 1) throw new IconError("Không đọc được kích thước ảnh. Hãy thử ảnh khác.");
   if (dim.w * dim.h > MAX_SOURCE_PIXELS) throw new IconError("Ảnh có quá nhiều điểm ảnh (tối đa khoảng 40 triệu). Hãy thu nhỏ trước.");
-  let bmp: ImageBitmap;
+  let bmp: Decoded;
   try {
-    bmp = await createImageBitmap(file);
+    bmp = await decode(file, ico);
   } catch {
     throw new IconError("Không đọc được ảnh này. Hãy thử ảnh khác.");
   }
@@ -79,7 +157,7 @@ export async function prepareIcon(file: Blob): Promise<PreparedIcon> {
       if (!ctx) throw new IconError("Trình duyệt không hỗ trợ thu nhỏ ảnh.");
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(bmp, sx, sy, side, side, 0, 0, size, size);
+      ctx.drawImage(bmp.source, sx, sy, side, side, 0, 0, size, size);
       const blob = await toBlob(c);
       if (blob && blob.size <= ICON_MAX_BYTES) return { blob, dataUrl: c.toDataURL("image/png") };
     }

@@ -166,7 +166,7 @@ export function ItemForm({ item, defaultTopicId, defaultType, onCancel, onSaved 
           </select>
         </label>
       </div>
-      <IconPicker preset={icon} onPreset={setIcon} presets={ICON_CHOICES} defaultLabel="Theo loại" fallbackName={TYPE_ICON[type]} image={iconImg} onImage={setIconImg} />
+      <IconPicker preset={icon} onPreset={setIcon} presets={ICON_CHOICES} defaultLabel="Theo loại" fallbackName={TYPE_ICON[type]} image={iconImg} onImage={setIconImg} itemUrl={url} />
       {formErr && <div className="err" role="alert"><Icon name="alert" size="s" />{formErr}</div>}
       <div className="acts">
         {onCancel && <button type="button" className="btn" onClick={onCancel}>Huỷ</button>}

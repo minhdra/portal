@@ -65,6 +65,9 @@ services:
       UV_THREADPOOL_SIZE: "8"
       TRUST_PROXY: "1"
       CLIENT_IP_HEADER: x-client-ip
+      # Lấy icon từ link (ADR 0005): portal không ra Internet nên nhờ `fetcher`. Cùng một token ở cả hai service.
+      FETCHER_URL: http://fetcher:3200
+      FETCHER_TOKEN: ${FETCHER_TOKEN:?đặt FETCHER_TOKEN trong .env (openssl rand -hex 32)}
     depends_on:
       migrate: { condition: service_completed_successfully }
     volumes:
@@ -74,8 +77,27 @@ services:
     mem_limit: 1g
     cpus: 2
     pids_limit: 512
-    networks: [portal]
-    # KHÔNG publish cổng; chỉ gateway tới được (portal:3100).
+    networks: [portal, fetchlink]
+    # KHÔNG publish cổng; chỉ gateway tới được (portal:3100). `fetchlink` chỉ để gọi fetcher:3200.
+
+  # Tải icon từ Internet thay portal (ADR 0005). Có đường ra Internet nên là bề mặt SSRF: mã thuần Node (không phụ thuộc),
+  # không DB, không volume, không secret nào ngoài FETCHER_TOKEN, chỉ nằm chung mạng với portal (fetchlink), KHÔNG chung
+  # mạng với postgres/backup (portal). Mọi địa chỉ đích được kiểm trong fetcher/ (DNS -> allowlist IP công cộng -> pin IP).
+  fetcher:
+    <<: *hardening
+    build: { context: ., target: fetcher }
+    image: ${COMPOSE_PROJECT_NAME:-portal}-fetcher:latest
+    restart: unless-stopped
+    environment:
+      FETCHER_TOKEN: ${FETCHER_TOKEN:?đặt FETCHER_TOKEN trong .env (openssl rand -hex 32)}
+      PORT: "3200"
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 192m
+    cpus: 0.5
+    pids_limit: 64
+    networks: [fetchlink, egress]
+    # KHÔNG publish cổng, KHÔNG volume, KHÔNG extra_hosts (không có host.docker.internal).
 
   gateway:
     <<: *hardening
@@ -141,6 +163,12 @@ services:
 networks:
   portal:
     internal: true   # portal/postgres/backup không ra Internet, không với tới từ host
+  # Mạng riêng (nội bộ) chỉ gồm portal + fetcher: portal gọi fetcher:3200. Tách khỏi `portal` để fetcher không thấy postgres/backup
+  # (không route, không phân giải tên).
+  fetchlink:
+    internal: true
+  # Đường ra Internet DUY NHẤT trong stack, chỉ fetcher gắn vào. Không có service khác, không publish cổng.
+  egress: {}
   # gateway: publish ${GATEWAY_BIND}:${GATEWAY_PORT} và tới host.docker.internal. Subnet GHIM cứng: 10.213.77.1 là nơi kết nối
   # từ chính máy host đi vào (dùng cho `allow` của /api/health trong nginx/portal.conf; IP khách thật tin ở set_real_ip_from).
   # Đổi dải => sửa allow trong nginx/portal.conf. Dải này không trùng mạng docker/route đang có (kiểm lúc viết).

@@ -54,7 +54,7 @@ const config: NextConfig = {
     return [
       // Mọi đường dẫn trừ /api/files/* và /api/(items|topics)/:id/icon: CSP đầy đủ, không cho nhúng khung.
       {
-        source: "/((?!api/files/|api/(?:items|topics)/[^/]+/icon$).*)",
+        source: "/((?!api/files/|api/icon-fetch$|api/(?:items|topics)/[^/]+/icon$).*)",
         headers: [
           ...common,
           { key: "Content-Security-Policy", value: csp },
@@ -71,6 +71,12 @@ const config: NextConfig = {
       // Ảnh biểu tượng: cùng lý do (CSP của route nằm trong serveIcon, ADR 0004). img-src 'self' của CSP chung đã đủ cho <img>.
       {
         source: "/api/:kind(items|topics)/:id/icon",
+        headers: [...common, { key: "X-Frame-Options", value: "SAMEORIGIN" }],
+      },
+      // Lấy icon từ link (ảnh thô trả về cho fetch() của trang): CSP của route (default-src 'none'; sandbox) nằm trong
+      // fetchIconResponse, nên cũng không đặt CSP ở đây (ADR 0005).
+      {
+        source: "/api/icon-fetch",
         headers: [...common, { key: "X-Frame-Options", value: "SAMEORIGIN" }],
       },
     ];

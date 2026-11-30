@@ -6,6 +6,7 @@ Một nơi lưu và mở mọi tool/web/tài liệu của chủ dự án. Bấm 
 ## Kiến trúc
 gateway (nginx) → `/` portal (Next.js standalone) ; `/auto-pull-nas/` → auto-pull-nas-web (compose riêng, không đụng) ; thêm tool khác bằng cấu hình.
 portal ↔ Postgres 16 (container riêng, backup hằng ngày) ; file upload ở volume `/data/uploads`.
+portal không ra Internet; lấy icon từ link do container `fetcher` riêng (mạng egress, chống SSRF) làm, xem ADR 0005.
 Tunnel Cloudflare `xldl-hye.tumiki.org` chuyển sang gateway ở wave 4, chỉ khi chủ dự án đồng ý, có cách quay lui.
 
 ## Dữ liệu
