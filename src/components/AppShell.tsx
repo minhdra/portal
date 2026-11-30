@@ -10,6 +10,7 @@ import { IconView } from "./IconView";
 import { ThemeToggle } from "./ThemeToggle";
 import { SidePanel } from "./Dialogs";
 import { ItemForm } from "./ItemForm";
+import { QuickSearch } from "./QuickSearch";
 import { useToast } from "./Toast";
 
 export interface PanelRequest { item?: Item; topicId?: string | null; type?: ItemType }
@@ -97,7 +98,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Icon name="menu" />
           </button>
           <Link href="/" className="logo" aria-label="Portal, về trang chủ"><Logo text={false} /><span>Portal</span></Link>
-          <SearchBox />
+          <QuickSearch />
           <span className="me" title={user?.displayName}><Icon name="user" size="s" /><span>{user?.displayName ?? ""}</span></span>
           <ThemeToggle />
           <Link className="ibtn" href="/admin/topics" aria-label="Quản trị topic" title="Quản trị topic"><Icon name="settings" /></Link>
@@ -131,53 +132,5 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </SidePanel>
       )}
     </Ctx.Provider>
-  );
-}
-
-function SearchBox() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const sp = useSearchParams();
-  const urlQ = sp.get("q") ?? "";
-  const [v, setV] = useState(urlQ);
-  const input = useRef<HTMLInputElement>(null);
-  const last = useRef(urlQ);
-
-  useEffect(() => { if (urlQ !== last.current) { last.current = urlQ; setV(urlQ); } }, [urlQ]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
-      const t = e.target;
-      if (t instanceof Element && t.closest("input,textarea,select,[contenteditable=true],dialog")) return;
-      e.preventDefault();
-      input.current?.focus();
-      input.current?.select();
-    };
-    document.addEventListener("keydown", k);
-    return () => document.removeEventListener("keydown", k);
-  }, []);
-
-  function commit(q: string) {
-    last.current = q;
-    const base = pathname === "/" || pathname.startsWith("/topic/") ? pathname : "/";
-    const next = new URLSearchParams(base === pathname ? sp.toString() : "");
-    if (q) next.set("q", q); else next.delete("q");
-    const s = next.toString();
-    router.replace(s ? `${base}?${s}` : base);
-  }
-  useEffect(() => {
-    if (v === last.current) return;
-    const t = setTimeout(() => commit(v.trim()), 250);
-    return () => clearTimeout(t);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [v]);
-
-  return (
-    <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); commit(v.trim()); }}>
-      <Icon name="search" size="s" />
-      <input ref={input} type="search" aria-label="Tìm kiếm" aria-keyshortcuts="/" placeholder="Tìm tool, web, tài liệu" value={v} onChange={(e) => setV(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Escape") { setV(""); input.current?.blur(); } }} />
-      <kbd aria-hidden="true">/</kbd>
-    </form>
   );
 }

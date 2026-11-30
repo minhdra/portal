@@ -275,3 +275,15 @@ dialog.sidep .sph h2{font-size:16px}
 .card .top .dr{position:relative;z-index:3;color:var(--muted);cursor:grab;display:inline-grid;place-items:center;width:24px;height:32px;margin-right:4px;margin-left:-6px;border-radius:6px;border:0;background:none;touch-action:none}
 .card .top .dr:hover{background:var(--surface);color:var(--fg)}
 .grid>div>.card{height:100%;box-sizing:border-box}
+
+.qs{position:relative}
+.qsl{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.22);max-height:min(70vh,520px);overflow:auto;padding:6px;color:var(--fg)}
+.qsh{padding:8px 10px;font-size:12px;color:var(--muted)}
+.qso{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer;min-width:0}
+.qso.on{background:var(--soft)}
+.qso .ico.sm{width:28px;height:28px;flex:none;display:inline-grid;place-items:center}
+.qso .qt{flex:1;min-width:0;display:grid}
+.qso .qt b{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qso .qt small{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qso .qm{flex:none;font-size:12px;color:var(--muted);max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qso.all{color:var(--accent)}
