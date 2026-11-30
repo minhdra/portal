@@ -51,3 +51,13 @@ describe("fetcher: icon SVG / data:", () => {
     expect(Date.now() - t).toBeLessThan(300);
   });
 });
+
+describe("fetcher: BMP/AVIF", () => {
+  it("nhận BMP và AVIF theo magic bytes", () => {
+    const bmp = Buffer.alloc(54); bmp[0] = 0x42; bmp[1] = 0x4d; bmp.writeUInt32LE(40, 14);
+    expect(sniffImage(bmp)).toBe("image/bmp");
+    const avif = Buffer.alloc(32); avif.write("ftyp", 4, "latin1"); avif.write("avif", 8, "latin1");
+    expect(sniffImage(avif)).toBe("image/avif");
+    expect(sniffImage(Buffer.from("BM not an image at all, just text........"))).toBeNull();
+  });
+});

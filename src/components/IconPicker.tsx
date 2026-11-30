@@ -52,7 +52,7 @@ export function IconPicker({ preset, onPreset, presets, defaultLabel, fallbackNa
 
   async function take(files: FileList | File[] | null | undefined) {
     const f = files && Array.from(files).find(isImageFile);
-    if (!f) { setErr("Hãy chọn một tệp ảnh (PNG, JPEG, WebP, GIF hoặc ICO)."); return; }
+    if (!f) { setErr("Hãy chọn một tệp ảnh (PNG, JPEG, WebP, GIF, SVG, ICO…)."); return; }
     setErr(""); setBusy(true);
     try {
       const p = await prepareIcon(f);
@@ -97,7 +97,7 @@ export function IconPicker({ preset, onPreset, presets, defaultLabel, fallbackNa
         <Icon name="upload" /><span>{busy ? "Đang xử lý ảnh…" : "Tải ảnh lên: bấm để chọn, kéo thả vào đây, hoặc dán (Ctrl+V) khi đang chọn ô này"}</span>
       </button>
       <input ref={input} type="file" accept={ICON_INPUT_ACCEPT} hidden tabIndex={-1} onChange={(e) => { void take(e.target.files); e.target.value = ""; }} />
-      <span className="h" id={`${uid}-h`}>PNG, JPEG, WebP, GIF hoặc ICO. Ảnh được cắt giữa thành hình vuông và thu nhỏ còn 128×128 trước khi tải lên.</span>
+      <span className="h" id={`${uid}-h`}>Hầu hết định dạng ảnh (PNG, JPEG, WebP, GIF, SVG, ICO, BMP, AVIF…). Ảnh được cắt giữa thành hình vuông và thu nhỏ còn 128×128 trước khi tải lên.</span>
       <div className="fld ip-link">
         <label htmlFor={`${uid}-link`}>Dán link ảnh hoặc website</label>
         <div className="ip-linkrow">

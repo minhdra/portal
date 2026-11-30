@@ -2,7 +2,7 @@
 import { FetchError } from "./errors.mjs";
 import { safeGet } from "./safe-get.mjs";
 
-/** Mime theo magic bytes; null nếu không phải png/jpeg/gif/webp/ico. */
+/** Mime theo magic bytes (png/jpeg/gif/webp/ico/bmp/avif/svg); null nếu khác. */
 export function sniffImage(b) {
   if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png";
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
@@ -13,6 +13,8 @@ export function sniffImage(b) {
     const count = b[4] | (b[5] << 8);
     if (count >= 1 && count <= 256 && b.length >= 6 + count * 16) return "image/x-icon";
   }
+  if (b.length >= 26 && b[0] === 0x42 && b[1] === 0x4d && [12, 40, 52, 56, 64, 108, 124].includes(b.readUInt32LE(14))) return "image/bmp";
+  if (b.length >= 16 && b.subarray(4, 8).toString("latin1") === "ftyp" && ["avif", "avis"].includes(b.subarray(8, 12).toString("latin1"))) return "image/avif";
   if (looksLikeSvg(b)) return "image/svg+xml";
   return null;
 }

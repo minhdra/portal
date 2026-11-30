@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isSharedIp } from "@/server/lib/ip";
-import { readImageSize, isIcoHeader, MAX_SOURCE_PIXELS, ICON_ACCEPT } from "@/lib/icon-image";
+import { readImageSize, isIcoHeader, MAX_SOURCE_PIXELS, ICON_INPUT_ACCEPT } from "@/lib/icon-image";
 import { safeDecode } from "@/lib/safe-decode";
 import { sanitizeNext } from "@/lib/safe-next";
 import { Semaphore } from "@/server/lib/semaphore";
@@ -243,10 +243,10 @@ describe("readImageSize: ICO", () => {
     expect(readImageSize(new Uint8Array([0, 0, 1, 0, 0xff, 0xff, ...new Array(40).fill(7)]))).toBeNull(); // count 65535
     expect(readImageSize(new Uint8Array([0, 1, 1, 0, 1, 0, ...new Array(40).fill(0)]))).toBeNull(); // reserved != 0
   });
-  it("isIcoHeader + ICON_ACCEPT có hai MIME của ICO", () => {
+  it("isIcoHeader + ICON_INPUT_ACCEPT nhận mọi ảnh + .ico/.svg", () => {
     expect(isIcoHeader(ico([{ w: 16, h: 16 }]))).toBe(true);
     expect(isIcoHeader(new Uint8Array(30))).toBe(false);
-    expect(ICON_ACCEPT.split(",")).toEqual(expect.arrayContaining(["image/x-icon", "image/vnd.microsoft.icon"]));
+    expect(ICON_INPUT_ACCEPT.split(",")).toEqual(expect.arrayContaining(["image/*", ".ico", ".svg"]));
   });
 });
 

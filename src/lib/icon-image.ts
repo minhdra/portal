@@ -1,9 +1,15 @@
 /** Chuẩn bị ảnh biểu tượng ở trình duyệt: thu nhỏ về PNG vuông, nền trong suốt, cắt giữa (ADR 0004). */
 
-export const ICON_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,image/x-icon,image/vnd.microsoft.icon";
-/** Cho ô chọn tệp: thêm đuôi .ico vì một số hệ điều hành không gán loại MIME cho .ico. */
-export const ICON_INPUT_ACCEPT = `${ICON_ACCEPT},.ico`;
-const OK_TYPES = new Set(ICON_ACCEPT.split(","));
+/** Cho ô chọn tệp: mọi ảnh; thêm đuôi .ico/.svg vì một số hệ điều hành không gán loại MIME. Trình duyệt giải mã được gì thì nhận nấy. */
+export const ICON_INPUT_ACCEPT = "image/*,.ico,.svg";
+/** Định dạng không đọc được kích thước từ header (AVIF, BMP lạ, HEIC...): chỉ nhận nếu nhỏ, rồi kiểm lại sau khi giải mã. */
+const MAX_UNKNOWN_BYTES = 3 * 1024 * 1024;
+
+/** SVG dạng văn bản (có thể khai báo xml/chú thích/doctype trước thẻ svg). */
+function isSvgBytes(b: Uint8Array): boolean {
+  const head = new TextDecoder("utf-8").decode(b.subarray(0, 2048)).replace(/^\uFEFF/, "");
+  return /^\s*(?:<\?xml[^>]{0,500}>\s*)?(?:<!--[\s\S]{0,2000}?-->\s*)*(?:<!DOCTYPE[^>]{0,1000}>\s*)?<svg[\s>]/i.test(head);
+}
 /** Trần dung lượng ảnh gốc đem giải mã (chặn ảnh khổng lồ làm treo tab). */
 const MAX_SOURCE_BYTES = 12 * 1024 * 1024;
 /** Server nhận tối đa 64 KB. */
@@ -84,6 +90,13 @@ export function readImageSize(b: Uint8Array): { w: number; h: number } | null {
     }
     return null;
   }
+  if (b.length >= 26 && b[0] === 0x42 && b[1] === 0x4d) { // BMP: BITMAPINFOHEADER trở lên (w, h có dấu ở 18, 22)
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const bi = dv.getUint32(14, true);
+    if (bi === 12) return { w: dv.getUint16(18, true), h: dv.getUint16(20, true) };
+    if (bi >= 40) return { w: Math.abs(dv.getInt32(18, true)), h: Math.abs(dv.getInt32(22, true)) };
+    return null;
+  }
   if (b.length >= 30 && b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57 && b[9] === 0x45) {
     const t = String.fromCharCode(b[12], b[13], b[14], b[15]);
     if (t === "VP8X") return { w: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), h: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) };
@@ -149,20 +162,22 @@ export async function prepareIcon(file: Blob): Promise<PreparedIcon> {
   if (file.size > MAX_SOURCE_BYTES) throw new IconError("Ảnh quá lớn (tối đa 12 MB trước khi thu nhỏ).");
   const first = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
   const ico = isIcoHeader(first);
-  if (file.type === "image/svg+xml") return prepareSvg(file);
+  if (file.type === "image/svg+xml" || isSvgBytes(first)) return prepareSvg(file);
   // Loại ảnh theo MIME của tệp, hoặc theo magic bytes với ICO (nhiều hệ điều hành đặt MIME lạ/rỗng cho .ico).
-  if (!OK_TYPES.has(file.type) && !ico) throw new IconError("Chỉ nhận ảnh PNG, JPEG, WebP, GIF hoặc ICO.");
+  if (!file.type.startsWith("image/") && !ico) throw new IconError("Tệp này không phải ảnh.");
   // Kích thước đọc từ header trước khi giải mã; ICO đọc cả tệp (<= 12 MB) để thấy header của ảnh nhúng. Không đọc được/quá lớn thì từ chối.
   const head = ico && file.size > first.length ? new Uint8Array(await file.arrayBuffer()) : first;
   const dim = readImageSize(head);
-  if (!dim || dim.w < 1 || dim.h < 1) throw new IconError("Không đọc được kích thước ảnh. Hãy thử ảnh khác.");
-  if (dim.w * dim.h > MAX_SOURCE_PIXELS) throw new IconError("Ảnh có quá nhiều điểm ảnh (tối đa khoảng 40 triệu). Hãy thu nhỏ trước.");
+  if (!dim && file.size > MAX_UNKNOWN_BYTES) throw new IconError("Không đọc được kích thước ảnh này. Hãy thử ảnh nhỏ hơn hoặc PNG/JPEG.");
+  if (dim && (dim.w < 1 || dim.h < 1)) throw new IconError("Không đọc được kích thước ảnh. Hãy thử ảnh khác.");
+  if (dim && dim.w * dim.h > MAX_SOURCE_PIXELS) throw new IconError("Ảnh có quá nhiều điểm ảnh (tối đa khoảng 40 triệu). Hãy thu nhỏ trước.");
   let bmp: Decoded;
   try {
     bmp = await decode(file, ico);
   } catch {
-    throw new IconError("Không đọc được ảnh này. Hãy thử ảnh khác.");
+    throw new IconError("Trình duyệt không đọc được ảnh này (định dạng lạ?). Hãy thử PNG, JPEG, WebP hoặc SVG.");
   }
+  if (bmp.width * bmp.height > MAX_SOURCE_PIXELS) { bmp.close(); throw new IconError("Ảnh có quá nhiều điểm ảnh (tối đa khoảng 40 triệu). Hãy thu nhỏ trước."); }
   return rasterize(bmp);
 }
 

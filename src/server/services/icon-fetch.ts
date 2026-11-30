@@ -3,7 +3,7 @@ import { ApiError, invalid } from "../errors";
 import { Semaphore } from "../lib/semaphore";
 import { RateWindow } from "../lib/rate-window";
 import { normalizeUrl } from "../lib/url";
-import { ICON_CSP, ICON_MIMES } from "./icons";
+import { ICON_CSP } from "./icons";
 
 /** Lấy icon từ link (ADR 0005). Portal KHÔNG ra Internet: việc tải do container `fetcher` (mạng egress) làm. */
 export const FETCH_MAX_BYTES = 1024 * 1024;
@@ -13,7 +13,6 @@ export const FETCH_PER_MINUTE = 20;
 
 const limiter = new RateWindow(FETCH_PER_MINUTE, 60_000);
 const gate = new Semaphore(4, 8, "Đang lấy nhiều icon cùng lúc. Vui lòng thử lại sau ít giây.");
-const OK = new Set<string>([...ICON_MIMES, "image/x-icon"]);
 
 /** ICO theo ICONDIR: reserved 0, type 1, count >= 1, đủ chỗ cho bảng ICONDIRENTRY (16 byte/mục). */
 export function isIco(b: Uint8Array): boolean {
@@ -26,7 +25,7 @@ export function isIco(b: Uint8Array): boolean {
 export async function detectFetchedMime(b: Uint8Array): Promise<string | null> {
   if (isIco(b)) return "image/x-icon";
   const ft = await fileTypeFromBuffer(b);
-  if (ft) return OK.has(ft.mime) ? ft.mime : null;
+  if (ft) return ft.mime.startsWith("image/") ? ft.mime : null;
   return isSvgText(b) ? "image/svg+xml" : null;
 }
 
@@ -46,7 +45,7 @@ const fetcherUrl = () => (process.env.FETCHER_URL?.trim() || "http://fetcher:320
 const MSG: Record<string, ["validation" | "bad_gateway", string]> = {
   invalid_url: ["validation", "Địa chỉ không hợp lệ. Chỉ nhận http:// hoặc https://, cổng 80/443/8080/8443, không kèm tên đăng nhập."],
   blocked_address: ["validation", "Địa chỉ nội bộ/LAN không lấy được (bị chặn có chủ ý). Hãy tải tệp ảnh lên."],
-  not_image: ["validation", "Địa chỉ này không trả về ảnh hợp lệ (PNG, JPEG, WebP, GIF hoặc ICO)."],
+  not_image: ["validation", "Địa chỉ này không trả về ảnh hợp lệ (PNG, JPEG, WebP, GIF, SVG, ICO, BMP, AVIF…)."],
   no_icon: ["validation", "Không tìm thấy icon trên trang này. Hãy dán link ảnh trực tiếp hoặc tải tệp lên."],
   too_large: ["validation", "Ảnh quá lớn (tối đa 1 MB). Hãy chọn ảnh nhỏ hơn."],
   unreachable: ["bad_gateway", "Không tải được địa chỉ này (không kết nối được hoặc không tìm thấy tên miền)."],

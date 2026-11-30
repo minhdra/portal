@@ -24,3 +24,12 @@ describe("readImageSize: ICO", () => {
   it("offset ngoài tệp bị từ chối", () => expect(readImageSize(ico(dib(40, 16, 16), 5000))).toBeNull());
   it("size vượt tệp bị từ chối", () => expect(readImageSize(ico(dib(40, 16, 16), 22, 99999))).toBeNull());
 });
+
+describe("readImageSize: BMP", () => {
+  it("đọc w x h (h có thể âm)", () => {
+    const b = new Uint8Array(54);
+    const dv = new DataView(b.buffer);
+    b[0] = 0x42; b[1] = 0x4d; dv.setUint32(14, 40, true); dv.setInt32(18, 300, true); dv.setInt32(22, -200, true);
+    expect(readImageSize(b)).toEqual({ w: 300, h: 200 });
+  });
+});
