@@ -9,6 +9,8 @@
 #   5. thay uploads (đổi chỗ thư mục tạm)   6. bật lại.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+_ft="$(grep -E '^FETCHER_TOKEN=' .env 2>/dev/null | tail -n1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/^"\(.*\)"$/\1/' || true)"
+if [ "${#_ft}" -lt 24 ] || [ "$_ft" = CHANGE_ME ]; then echo "FETCHER_TOKEN trong .env thiếu/ngắn/CHANGE_ME (compose sẽ lỗi)." >&2; exit 1; fi
 
 DRY=0 YES=0 SKIPBK=0 DB="" UP=""
 while [ $# -gt 0 ]; do

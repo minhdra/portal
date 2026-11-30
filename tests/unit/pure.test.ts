@@ -176,7 +176,13 @@ describe("readImageSize: ICO", () => {
   /** ICO với các mục {w,h} (0 = 256) và dữ liệu tuỳ chọn cho từng mục (đặt sau bảng mục). */
   const ico = (entries: { w: number; h: number; data?: Uint8Array }[], o: { type?: number; count?: number } = {}) => {
     const table = 6 + entries.length * 16;
-    const datas = entries.map((e) => e.data ?? new Uint8Array(8));
+    const dibOf = (w: number, h: number) => {
+      const d = new Uint8Array(40);
+      const v = new DataView(d.buffer);
+      v.setUint32(0, 40, true); v.setInt32(4, w || 256, true); v.setInt32(8, (h || 256) * 2, true);
+      return d;
+    };
+    const datas = entries.map((e) => e.data ?? dibOf(e.w, e.h));
     const total = table + datas.reduce((a, d) => a + d.length, 0);
     const b = new Uint8Array(total);
     const dv = new DataView(b.buffer);

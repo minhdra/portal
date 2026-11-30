@@ -16,6 +16,23 @@ export function sniffImage(b) {
   return null;
 }
 
+const MAX_TAG_LEN = 2048;
+/**
+ * Duyệt các thẻ `<name ...>` bằng quét TUYẾN TÍNH (không regex lồng `[^>]*` trên HTML do bên ngoài kiểm soát: ReDoS bậc hai).
+ * Thẻ dài hơn MAX_TAG_LEN hoặc không có `>` thì bỏ; mỗi vị trí chỉ được quét một lần.
+ * @param {string} html @param {string} name
+ */
+function* tagsOf(html, name) {
+  const start = new RegExp(`<${name}[\\s/]`, "gi");
+  let m;
+  while ((m = start.exec(html)) !== null) {
+    const end = html.indexOf(">", m.index);
+    if (end === -1) return;
+    if (end - m.index <= MAX_TAG_LEN) yield html.slice(m.index, end + 1);
+    start.lastIndex = end + 1;
+  }
+}
+
 const attr = (tag, name) => {
   const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(tag);
   return m ? (m[1] ?? m[2] ?? m[3] ?? "") : null;
@@ -24,7 +41,7 @@ const attr = (tag, name) => {
 function sizeScore(sizes, rel, href) {
   // Thích cỡ gần 128 (lớn vừa phải): điểm = -|log2(cỡ/128)|. Không khai cỡ: apple-touch-icon thường 180, ico/icon ~32.
   let best = 0;
-  if (sizes) for (const m of sizes.toLowerCase().matchAll(/(\d+)x(\d+)/g)) best = Math.max(best, Math.min(Number(m[1]), Number(m[2])));
+  if (sizes) for (const m of sizes.slice(0, 64).toLowerCase().matchAll(/(\d{1,5})x(\d{1,5})/g)) best = Math.max(best, Math.min(Number(m[1]), Number(m[2])));
   if (!best) best = rel.includes("apple-touch-icon") ? 180 : /\.ico(\?|$)/i.test(href) ? 32 : 48;
   return -Math.abs(Math.log2(best / 128));
 }
@@ -35,15 +52,14 @@ function sizeScore(sizes, rel, href) {
  */
 export function extractIconCandidates(html, pageUrl) {
   let base = pageUrl;
-  const baseTag = /<base\s[^>]*>/i.exec(html);
+  const baseTag = tagsOf(html, "base").next().value;
   if (baseTag) {
-    const h = attr(baseTag[0], "href");
+    const h = attr(baseTag, "href");
     if (h) try { base = new URL(h, pageUrl).href; } catch { /* bỏ qua */ }
   }
   const out = [];
   const seen = new Set();
-  for (const m of html.matchAll(/<link\s[^>]*>/gi)) {
-    const tag = m[0];
+  for (const tag of tagsOf(html, "link")) {
     const rel = (attr(tag, "rel") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
     if (!rel.includes("icon") && !rel.includes("apple-touch-icon") && !rel.includes("apple-touch-icon-precomposed")) continue;
     const href = attr(tag, "href")?.trim();

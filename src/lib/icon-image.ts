@@ -47,15 +47,17 @@ function readIcoSize(b: Uint8Array): { w: number; h: number } | null {
     let h = b[o + 1] || 256;
     const size = dv.getUint32(o + 8, true);
     const off = dv.getUint32(o + 12, true);
-    if (size >= 24 && off <= b.length - 24 && off + 24 <= b.length) {
-      if (b[off] === 0x89 && b[off + 1] === 0x50 && b[off + 2] === 0x4e && b[off + 3] === 0x47) {
-        w = Math.max(w, dv.getUint32(off + 16, false));
-        h = Math.max(h, dv.getUint32(off + 20, false));
-      } else if (dv.getUint32(off, true) >= 40) {
-        // BITMAPINFOHEADER: width, height (gấp đôi vì gồm cả mặt nạ AND)
-        w = Math.max(w, Math.abs(dv.getInt32(off + 4, true)));
-        h = Math.max(h, Math.abs(dv.getInt32(off + 8, true)) / 2);
-      }
+    // Mục nằm ngoài tệp, quá ngắn, hoặc không phải PNG/DIB chuẩn: coi là ICO hỏng (trình duyệt có thể giải mã theo header
+    // khác với ICONDIRENTRY → không thể chặn pixel bomb nếu cứ tin kích thước khai). Cần b chứa TOÀN BỘ tệp.
+    if (size < 24 || off + size > b.length) return null;
+    if (b[off] === 0x89 && b[off + 1] === 0x50 && b[off + 2] === 0x4e && b[off + 3] === 0x47) {
+      w = Math.max(w, dv.getUint32(off + 16, false));
+      h = Math.max(h, dv.getUint32(off + 20, false));
+    } else {
+      const bi = dv.getUint32(off, true); // BITMAPINFOHEADER 40 / V4 108 / V5 124; BITMAPCOREHEADER (12) và lạ: từ chối
+      if (bi !== 40 && bi !== 108 && bi !== 124) return null;
+      w = Math.max(w, Math.abs(dv.getInt32(off + 4, true)));
+      h = Math.max(h, Math.abs(dv.getInt32(off + 8, true)) / 2);
     }
     if (!best || w * h > best.w * best.h) best = { w, h };
   }

@@ -5,6 +5,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 [ -f .env ] || { echo "Thiếu .env (xem docs/DEPLOY.md)" >&2; exit 1; }
+
+# FETCHER_TOKEN bắt buộc (compose báo lỗi nếu thiếu): kiểm tra sớm, TRƯỚC git pull/backup/build.
+_ft="$(grep -E '^FETCHER_TOKEN=' .env | tail -n1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/^"\(.*\)"$/\1/' || true)"
+if [ "${#_ft}" -lt 24 ] || [ "$_ft" = CHANGE_ME ]; then
+  echo "FETCHER_TOKEN trong .env thiếu/ngắn (<24 ký tự)/CHANGE_ME. Tạo: echo FETCHER_TOKEN=\$(openssl rand -hex 32) >> .env" >&2; exit 1
+fi
 if [ "${SKIP_PULL:-0}" = 1 ] || [ ! -d .git ]; then echo "(bỏ qua git pull)"; else git pull --ff-only; fi
 
 ./scripts/backup.sh || echo "CẢNH BÁO: backup thất bại/không chạy (backup container chưa lên?)" >&2
