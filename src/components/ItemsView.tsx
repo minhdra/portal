@@ -2,6 +2,9 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { api, messageOf } from "@/lib/api-client";
 import { useAsync } from "@/lib/hooks";
 import type { Item, Topic } from "@/lib/types";
@@ -52,6 +55,27 @@ export function ItemsView({ topicId }: { topicId?: string }) {
     // Ghim lên đầu (giữ thứ tự gốc trong mỗi nhóm), trừ khi đang xem "Gần đây".
     return view === "recent" ? l : [...l.filter((i) => i.pinned), ...l.filter((i) => !i.pinned)];
   }, [list.data, view]);
+
+  // Chỉ sắp xếp được khi thấy ĐỦ mục của một topic (API yêu cầu đúng tập mục chưa lưu trữ): không lọc/tìm/phân trang.
+  const canSort = !!topicId && !q && !type && !tag && !view && !!list.data && !list.data.nextCursor && items.length > 1;
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const [live, setLive] = useState("");
+  async function onDragEnd(e: DragEndEvent) {
+    const { active, over } = e;
+    if (!over || active.id === over.id || !topicId) return;
+    const before = list.data;
+    const ids = items.map((i) => i.id);
+    const next = arrayMove(ids, ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));
+    const byId = new Map(items.map((i) => [i.id, i]));
+    list.setData((d) => d && { ...d, items: next.map((id) => byId.get(id)!) });
+    try {
+      await api.reorderItems(topicId, next);
+      setLive(`Đã chuyển "${byId.get(String(active.id))?.title ?? ""}" tới vị trí ${next.indexOf(String(active.id)) + 1} trên ${next.length}.`);
+    } catch (err) { list.setData(() => before as Page); toast.err(err); }
+  }
 
   const title = topicId ? (topic?.name ?? "Topic") : q ? `Kết quả cho "${q}"` : (VIEW_TITLE[view] ?? "Tất cả");
   useEffect(() => { document.title = `${title} · Portal`; }, [title]);
@@ -179,15 +203,21 @@ export function ItemsView({ topicId }: { topicId?: string }) {
         )
       ) : (
         <>
-          <div className="grid">
-            {items.map((i) => (
-              <ItemCard key={i.id} item={i} topicName={!topicId ? topicName.get(i.topicId ?? "") : undefined}
-                onPin={pin} onEdit={(x) => shell.openPanel({ item: x })} onArchive={setConfirm} onRestore={restore} />
-            ))}
-            {topic && view !== "archived" && (
-              <button type="button" className="card add" onClick={add}><Icon name="plus" /><span>Thêm item vào {topic.name}</span></button>
-            )}
-          </div>
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => void onDragEnd(e)}
+            accessibility={{ screenReaderInstructions: { draggable: "Nhấn phím cách để nhấc mục, dùng phím mũi tên để di chuyển, nhấn phím cách để thả, Esc để huỷ." } }}>
+            <SortableContext items={items.map((i) => i.id)} strategy={rectSortingStrategy} disabled={!canSort}>
+              <div className="grid">
+                {items.map((i) => (
+                  <SortableCard key={i.id} item={i} enabled={canSort} topicName={!topicId ? topicName.get(i.topicId ?? "") : undefined}
+                    onPin={pin} onEdit={(x) => shell.openPanel({ item: x })} onArchive={setConfirm} onRestore={restore} />
+                ))}
+                {topic && view !== "archived" && (
+                  <button type="button" className="card add" onClick={add}><Icon name="plus" /><span>Thêm item vào {topic.name}</span></button>
+                )}
+              </div>
+            </SortableContext>
+          </DndContext>
+          <div className="sr" role="status" aria-live="polite">{live}</div>
           {list.data?.nextCursor && (
             <div className="more"><button type="button" className="btn" disabled={moreBusy} onClick={more}>{moreBusy ? "Đang tải…" : "Tải thêm"}</button></div>
           )}
@@ -211,6 +241,21 @@ function Empty({ ill, title, text, children }: { ill: "empty-no-item" | "empty-n
         <p>{text}</p>
         {children}
       </div>
+    </div>
+  );
+}
+
+type CardProps = React.ComponentProps<typeof ItemCard>;
+function SortableCard({ enabled, ...p }: CardProps & { enabled: boolean }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: p.item.id, disabled: !enabled });
+  const handle = enabled ? (
+    <button type="button" ref={setActivatorNodeRef} className="dr" aria-label={`Kéo để đổi thứ tự ${p.item.title}`} title="Kéo để đổi thứ tự" {...attributes} {...listeners}>
+      <Icon name="drag" size="s" />
+    </button>
+  ) : undefined;
+  return (
+    <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition, zIndex: isDragging ? 5 : undefined, opacity: isDragging ? 0.85 : undefined, minWidth: 0 }}>
+      <ItemCard {...p} handle={handle} />
     </div>
   );
 }

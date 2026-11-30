@@ -13,9 +13,11 @@ interface Props {
   onEdit: (i: Item) => void;
   onArchive: (i: Item) => void;
   onRestore: (i: Item) => void;
+  /** Nút kéo thả (chỉ khi danh sách sắp xếp được). */
+  handle?: React.ReactNode;
 }
 
-export function ItemCard({ item, topicName, onPin, onEdit, onArchive, onRestore }: Props) {
+export function ItemCard({ item, topicName, onPin, onEdit, onArchive, onRestore, handle }: Props) {
   const url = safeUrl(item.url);
   const direct = (item.type === "tool" || item.type === "web" || item.type === "link") && url;
   const external = !!url && !isInternal(url);
@@ -42,6 +44,7 @@ export function ItemCard({ item, topicName, onPin, onEdit, onArchive, onRestore 
   return (
     <article className="card" aria-label={item.title}>
       <div className="top">
+        {handle}
         <span className={`ico ${item.iconImageUrl ? "has-img" : ""}`}><IconView name={iconOf(item)} imageUrl={item.iconImageUrl} px={40} /></span>
         <span className="kind" style={{ flex: 1, marginLeft: 8 }}>{TYPE_LABEL[item.type]}</span>
         <div className="acts2">
